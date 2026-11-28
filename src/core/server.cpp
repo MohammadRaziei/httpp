@@ -604,13 +604,11 @@ struct server::impl {
         }
 
         if (!res.file.empty()) {
-            // One open: the stat tells a regular file from a directory (which opens without an error on Linux), the open tells a readable
-            // file from one that is not. file_size() would open it a second time just to ask the same.
-            const httpp::path::status info = res.file.stat();
-            if (info.type != httpp::path::kind::file) return failure(404, "Not Found");
-            auto in = std::make_shared<std::ifstream>(res.file.native(), std::ios::binary);
-            if (!*in) return failure(404, "Not Found");
-            const long long size = info.size;
+            // One open, and everything is asked of the open handle: the type, the size and then each piece (ADR-0115). A path stat
+            // followed by an open could see two different files if it is replaced in between.
+            auto in = std::make_shared<httpp::path::reader>();
+            if (!in->open(res.file)) return failure(404, "Not Found");
+            const long long size = in->size();
             if (offset > size) offset = size;
             const long long len = length < 0 ? size - offset : std::min(length, size - offset);
             w.length = len;
@@ -618,13 +616,10 @@ struct server::impl {
                 if (pos >= end) return false;
                 const std::size_t n = static_cast<std::size_t>(std::min<long long>(128 * 1024, end - pos));
                 piece.resize(n);
-                in->clear();
-                in->seekg(static_cast<std::streamoff>(pos));
-                in->read(&piece[0], static_cast<std::streamsize>(n));
-                const std::size_t got = static_cast<std::size_t>(in->gcount());
-                piece.resize(got);
-                if (got == 0) throw std::runtime_error("file ended early"); // the connection is dropped
-                pos += static_cast<long long>(got);
+                const long long got = in->read_at(pos, &piece[0], n);
+                if (got <= 0) throw std::runtime_error("file ended early"); // the connection is dropped
+                piece.resize(static_cast<std::size_t>(got));
+                pos += got;
                 return pos < end;
             };
         } else if (res.stream) {

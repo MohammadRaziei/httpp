@@ -17,6 +17,8 @@
 
 #include "httpp/export.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <ios>
 #include <string>
@@ -142,6 +144,42 @@ public:
     // Moves this over `to`, replacing it. std::rename does that on POSIX only (on Windows it fails when `to` exists);
     // this is atomic on both.
     HTTPP_UTILS_API bool rename(const path& to) const;
+
+    // A regular file opened once for reading pieces of it at given offsets (ADR-0115), for a reader that serves a big file piece by
+    // piece. The type and the size come from the open handle, so they describe the file that is read even if the path is replaced
+    // meanwhile. Every read carries its own offset (pread, or ReadFile with an offset): no seek, no buffer, no position to keep.
+    // Windows opens with FILE_SHARE_DELETE, so the owner can still delete or replace the file. One reader at a time per object.
+    // Move-only; the destructor closes the handle.
+    class reader {
+    public:
+        reader() = default;
+        reader(const reader&) = delete;
+        reader& operator=(const reader&) = delete;
+        reader(reader&& o) noexcept : h_(o.h_), size_(o.size_) { o.h_ = -1; o.size_ = 0; }
+        reader& operator=(reader&& o) noexcept {
+            if (this != &o) {
+                close();
+                h_ = o.h_;
+                size_ = o.size_;
+                o.h_ = -1;
+                o.size_ = 0;
+            }
+            return *this;
+        }
+        ~reader() { close(); }
+
+        // False when the path is missing, unreadable or not a regular file (a directory opens on Linux, so the type is asked of the handle).
+        HTTPP_UTILS_API bool open(const path& file);
+        bool is_open() const { return h_ != -1; }
+        long long size() const { return size_; } // the bytes it had when it was opened
+        // Up to `n` bytes at `offset`. The count, 0 at the end of the file, -1 on an error. A short count is not an error.
+        HTTPP_UTILS_API long long read_at(long long offset, char* buf, std::size_t n) const;
+        HTTPP_UTILS_API void close();
+
+    private:
+        std::intptr_t h_ = -1; // a file descriptor, or a HANDLE (INVALID_HANDLE_VALUE is -1 as well)
+        long long size_ = 0;
+    };
 
     // pathlib's open(): the stream is closed when it goes out of scope. Check it with `if (!f)`.
     std::fstream open(std::ios::openmode mode = std::ios::in | std::ios::binary) const {

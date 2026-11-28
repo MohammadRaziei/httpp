@@ -16,6 +16,7 @@
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -346,6 +347,76 @@ void path::write_text_atomic(const std::string& data) const {
         throw std::runtime_error("cannot replace " + text_);
     }
 }
+
+// ---- path::reader (ADR-0115) -----------------------------------------------------------------------------------
+
+#ifdef _WIN32
+// The same sharing as read_text(): a file that is being read can still be deleted or replaced. (Written without a Windows machine to run it on.)
+bool path::reader::open(const path& file) {
+    close();
+    HANDLE h = CreateFileW(file.native().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        CloseHandle(h);
+        return false;
+    }
+    h_ = reinterpret_cast<std::intptr_t>(h);
+    size_ = (static_cast<long long>(info.nFileSizeHigh) << 32) | static_cast<long long>(info.nFileSizeLow);
+    return true;
+}
+
+long long path::reader::read_at(long long offset, char* buf, std::size_t n) const {
+    if (h_ == -1) return -1;
+    const DWORD want = static_cast<DWORD>(n > 0x40000000u ? 0x40000000u : n); // ReadFile takes a DWORD
+    OVERLAPPED ov = {};
+    ov.Offset = static_cast<DWORD>(static_cast<unsigned long long>(offset) & 0xFFFFFFFFu);
+    ov.OffsetHigh = static_cast<DWORD>(static_cast<unsigned long long>(offset) >> 32);
+    DWORD got = 0;
+    if (!ReadFile(reinterpret_cast<HANDLE>(h_), buf, want, &got, &ov)) return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
+    return static_cast<long long>(got);
+}
+
+void path::reader::close() {
+    if (h_ == -1) return;
+    CloseHandle(reinterpret_cast<HANDLE>(h_));
+    h_ = -1;
+    size_ = 0;
+}
+#else
+bool path::reader::open(const path& file) {
+    close();
+    int fd;
+    do fd = ::open(file.native().c_str(), O_RDONLY | O_CLOEXEC);
+    while (fd < 0 && errno == EINTR);
+    if (fd < 0) return false;
+    struct stat st;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        return false;
+    }
+    h_ = fd;
+    size_ = static_cast<long long>(st.st_size);
+    return true;
+}
+
+long long path::reader::read_at(long long offset, char* buf, std::size_t n) const {
+    if (h_ == -1) return -1;
+    for (;;) {
+        const ssize_t r = ::pread(static_cast<int>(h_), buf, n, static_cast<off_t>(offset));
+        if (r >= 0) return static_cast<long long>(r);
+        if (errno != EINTR) return -1;
+    }
+}
+
+void path::reader::close() {
+    if (h_ == -1) return;
+    ::close(static_cast<int>(h_));
+    h_ = -1;
+    size_ = 0;
+}
+#endif
 
 temp_path::temp_path(const path& parent, const std::string& prefix) {
     if (parent.is_dir()) {

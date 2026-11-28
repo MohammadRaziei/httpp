@@ -14,6 +14,7 @@ such changes are listed under **Changed**).
 ### Changed
 
 - A streamed response body (a file, or a generator) is read one piece ahead while the previous piece is written, and a file is opened once instead of twice (ADR-0114). A file of several pieces is served about 15 to 22 percent faster on one connection (measured on Linux); a generator is now called one piece earlier than before, still one at a time and in order.
+- A served file is read from one open handle: its type and size are asked of the handle that is read (not of the path first), each piece is read at its own offset (`pread`; no seek and no stream buffer), and on Windows the file is opened with delete sharing so a file that is being downloaded can still be replaced (ADR-0115). The answers are the same. The Windows code is not built or run in the development environment.
 
 ## [0.10.0] - 2026-11-28
 
