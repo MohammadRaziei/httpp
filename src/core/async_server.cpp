@@ -15,6 +15,12 @@
 #endif
 #include <asio.hpp>
 
+#if defined(__linux__)
+#  include <sys/sendfile.h>
+#  include <sys/types.h>
+#  include <cerrno>
+#endif
+
 #include "llhttp.h"
 
 #include <algorithm>
@@ -265,6 +271,17 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         bool writing = false; // a piece is on its way to the socket
     };
     std::shared_ptr<stream_state> stream;
+#if defined(__linux__)
+    // A file body that goes out with sendfile(2) (ADR-0116): the kernel copies from the file to the socket, nothing is read into the process.
+    struct file_state {
+        std::shared_ptr<void> owner; // keeps the descriptor open
+        int fd = -1;
+        long long off = 0;
+        long long left = 0;
+        bool keep = false;
+    };
+    std::optional<file_state> file_tx;
+#endif
     // Holds the answer's after_send job. Dropping it (the answer is written, or the connection closed) hands the job to
     // the pool, so the job runs exactly once whichever way the answer ends.
     std::shared_ptr<void> sent_guard;
@@ -562,6 +579,9 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         tls_goodbye();
         sock.close(ec);
         stream.reset(); // releases a body generator whose client went away
+#if defined(__linux__)
+        file_tx.reset(); // and the file of a body that was being sent
+#endif
         sent_guard.reset();
         if (idle_timer) idle_timer->cancel();
         if (deadline_timer) deadline_timer->cancel();
@@ -877,6 +897,18 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
             if (!bodyless && !streaming) out += r.body;
             return write(std::move(out), [self = shared_from_this(), keep] { self->done(keep); });
         }
+#if defined(__linux__)
+        if (!tls && r.file.handle >= 0 && r.length > 0) { // a plain socket and a body: the kernel moves it (bodyless answers returned above)
+            file_state fs;
+            fs.owner = std::move(r.file.owner);
+            fs.fd = static_cast<int>(r.file.handle);
+            fs.off = r.file.offset;
+            fs.left = r.length;
+            fs.keep = keep;
+            file_tx = std::move(fs);
+            return write(std::move(out), [self = shared_from_this()] { self->file_pump(); });
+        }
+#endif
         stream = std::make_shared<stream_state>();
         stream->next = std::move(r.next);
         stream->length = r.length;
@@ -884,6 +916,51 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         stream->keep = keep;
         write(std::move(out), [self = shared_from_this()] { self->pump(); });
     }
+
+#if defined(__linux__)
+    // The head is written: sends the file. sendfile takes what the socket buffer has room for; when it is full the loop waits for the socket
+    // to become writable (with the write timeout, like any write) and goes on. A turn is limited, so one fast transfer does not keep the
+    // other connections of this loop thread waiting.
+    void file_pump() {
+        if (closed || !file_tx) return;
+        file_state& f = *file_tx;
+        long long budget = 8ll << 20;
+        while (f.left > 0) {
+            if (budget <= 0) {
+                asio::post(srv.io, [self = shared_from_this()] { self->file_pump(); });
+                return;
+            }
+            off_t offset = static_cast<off_t>(f.off);
+            const std::size_t want = static_cast<std::size_t>(std::min<long long>(f.left, 4ll << 20));
+            const ssize_t n = ::sendfile(sock.native_handle(), f.fd, &offset, want);
+            if (n > 0) {
+                f.off += n;
+                f.left -= n;
+                budget -= n;
+                continue;
+            }
+            if (n == 0) { // the file is shorter than it was announced to be: it was changed meanwhile
+                HTTPP_LIB_LOG(warning) << "a file body ended " << f.left << " bytes early: dropping the connection";
+                return close();
+            }
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                arm(srv.write_to.load());
+                sock.async_wait(tcp::socket::wait_write, [self = shared_from_this()](std::error_code ec) {
+                    if (self->closed) return;
+                    if (ec) return self->close();
+                    self->disarm();
+                    self->file_pump();
+                });
+                return;
+            }
+            return close(); // a reset, a broken pipe, a read error of the file
+        }
+        const bool keep = f.keep;
+        file_tx.reset();
+        done(keep);
+    }
+#endif
 
     // The head is written: asks for the first piece. After that every piece asks for the next one itself (piece_ready).
     void pump() {

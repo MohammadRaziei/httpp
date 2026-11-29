@@ -1,6 +1,7 @@
 // The HTTP server engine (src/core/async_server.cpp), driven with a raw Asio client so every byte
 // on the wire is visible: framing, keep-alive, pipelining, limits, timeouts, streaming, shutdown.
 #include "utest/utest.h"
+#include "httpp/path.hpp"
 #include "internal/async_server.hpp"
 #include "internal/worker_pool.hpp"
 
@@ -583,6 +584,174 @@ UTEST(async_server, a_client_that_leaves_while_the_next_piece_is_being_read_rele
         released = weak.expired();
     }
     ASSERT_TRUE(released); // the generator (and the piece read ahead) is gone while the server still runs
+}
+
+// ---- ADR-0116: a file body goes out with sendfile(2) on Linux over a plain socket; everywhere else the same bytes come from `next` ----
+
+namespace {
+
+char file_byte(long long i) { return static_cast<char>('a' + (i * 7 + i / 251) % 26); }
+
+std::string file_bytes(long long from, long long n) {
+    std::string s(static_cast<std::size_t>(n), '\0');
+    for (long long i = 0; i < n; ++i) s[static_cast<std::size_t>(i)] = file_byte(from + i);
+    return s;
+}
+
+// What server.cpp does for a served file: one open reader, the engine told about it, and `next` as the same bytes by pread.
+// `calls` counts the calls of `next`, `reader_out` lets a test watch the reader's life.
+wire_response file_answer(const httpp::path& file, long long offset, long long length, std::shared_ptr<std::atomic<int>> calls,
+                          std::weak_ptr<httpp::path::reader>* reader_out = nullptr) {
+    auto in = std::make_shared<httpp::path::reader>();
+    wire_response r;
+    if (!in->open(file)) {
+        r.status = 404;
+        return r;
+    }
+    if (reader_out) *reader_out = in;
+    r.status = 200;
+    r.length = length;
+    r.file.owner = in;
+    r.file.handle = in->native_handle();
+    r.file.offset = offset;
+    r.next = [in, calls, pos = offset, end = offset + length](std::string& piece) mutable {
+        ++*calls;
+        if (pos >= end) return false;
+        const std::size_t n = static_cast<std::size_t>(std::min<long long>(128 * 1024, end - pos));
+        piece.resize(n);
+        const long long got = in->read_at(pos, &piece[0], n);
+        if (got <= 0) throw std::runtime_error("file ended early");
+        piece.resize(static_cast<std::size_t>(got));
+        pos += got;
+        return pos < end;
+    };
+    return r;
+}
+
+httpp::path make_pattern_file(httpp::temp_path& area, const char* name, long long size) {
+    const httpp::path f = area / name;
+    f.write_text(file_bytes(0, size));
+    return f;
+}
+
+std::string body_of(const std::string& buf) {
+    const std::size_t p = buf.find("\r\n\r\n");
+    return p == std::string::npos ? std::string() : buf.substr(p + 4);
+}
+
+} // namespace
+
+UTEST(async_server, a_file_body_arrives_whole_and_on_linux_is_not_read_by_the_process) {
+    httpp::temp_path area("httpp_sendfile_");
+    const long long size = 5ll * 1024 * 1024 + 123;
+    const httpp::path file = make_pattern_file(area, "f.bin", size);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, 0, size, calls); });
+    raw_client c(f.port);
+    c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 20000));
+    ASSERT_TRUE(c.buf.find("Content-Length: " + std::to_string(size) + "\r\n") != std::string::npos);
+    ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
+#if defined(__linux__)
+    ASSERT_EQ(0, calls->load()); // the kernel moved it: `next` was never called
+#else
+    ASSERT_TRUE(calls->load() > 0);
+#endif
+}
+
+UTEST(async_server, a_range_of_a_file_starts_at_its_offset) {
+    httpp::temp_path area("httpp_sendfile_");
+    const httpp::path file = make_pattern_file(area, "f.bin", 4ll * 1024 * 1024);
+    const long long offset = 1000, length = 3ll * 1024 * 1024 + 7;
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, offset, length, calls); });
+    raw_client c(f.port);
+    c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(length); }, 20000));
+    ASSERT_TRUE(body_of(c.buf) == file_bytes(offset, length));
+}
+
+UTEST(async_server, a_file_body_waits_for_a_client_that_reads_slowly_and_then_arrives_whole) {
+    httpp::temp_path area("httpp_sendfile_");
+    const long long size = 16ll * 1024 * 1024; // more than the socket buffers of both sides
+    const httpp::path file = make_pattern_file(area, "big.bin", size);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, 0, size, calls); });
+    raw_client c(f.port);
+    c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.has("\r\n\r\n"));
+    std::this_thread::sleep_for(400ms); // the client reads nothing: the socket is full and the engine waits for it
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 30000));
+    ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
+}
+
+UTEST(async_server, two_file_answers_on_one_connection_both_arrive) {
+    httpp::temp_path area("httpp_sendfile_");
+    const long long size = 300 * 1024;
+    const httpp::path file = make_pattern_file(area, "f.bin", size);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, 0, size, calls); });
+    raw_client c(f.port);
+    for (int round = 0; round < 2; ++round) {
+        c.buf.clear();
+        c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+        ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 10000));
+        ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
+    }
+}
+
+UTEST(async_server, a_head_request_for_a_file_gets_the_length_and_no_body) {
+    httpp::temp_path area("httpp_sendfile_");
+    const long long size = 200 * 1024;
+    const httpp::path file = make_pattern_file(area, "f.bin", size);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, 0, size, calls); });
+    raw_client c(f.port);
+    c.send("HEAD / HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.has("\r\n\r\n"));
+    ASSERT_TRUE(c.buf.find("Content-Length: " + std::to_string(size) + "\r\n") != std::string::npos);
+    c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n"); // the connection is still in step: the next answer starts right after the head
+    c.buf.clear();
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 10000));
+    ASSERT_TRUE(c.buf.rfind("HTTP/1.1 200 OK\r\n", 0) == 0);
+    ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
+}
+
+UTEST(async_server, a_file_shorter_than_announced_drops_the_connection) {
+    httpp::temp_path area("httpp_sendfile_");
+    const httpp::path file = make_pattern_file(area, "short.bin", 1000);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    fixture f([&](const http_request&) { return file_answer(file, 0, 5000, calls); }); // announced 5000, the file has 1000
+    raw_client c(f.port);
+    c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.wait_eof(5000));
+    ASSERT_TRUE(body_of(c.buf).size() < 5000); // never ended as if it were whole
+}
+
+UTEST(async_server, a_client_that_leaves_while_a_file_is_sent_releases_the_file) {
+    httpp::temp_path area("httpp_sendfile_");
+    const long long size = 64ll * 1024 * 1024;
+    const httpp::path file = make_pattern_file(area, "big.bin", size);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    std::mutex mu;
+    std::weak_ptr<httpp::path::reader> weak;
+    fixture f([&](const http_request&) {
+        std::lock_guard<std::mutex> lk(mu);
+        return file_answer(file, 0, size, calls, &weak);
+    });
+    {
+        raw_client c(f.port);
+        c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+        ASSERT_TRUE(c.has("\r\n\r\n"));
+        std::this_thread::sleep_for(300ms); // the socket is full, the rest of the file is waiting
+    }                                        // the client goes away without reading
+    bool released = false;
+    for (int i = 0; i < 100 && !released; ++i) {
+        std::this_thread::sleep_for(50ms);
+        std::lock_guard<std::mutex> lk(mu);
+        released = weak.expired();
+    }
+    ASSERT_TRUE(released); // the descriptor is closed while the server still runs
 }
 
 UTEST(async_server, a_generator_is_released_when_its_response_ends) {

@@ -161,6 +161,8 @@ public:
         HTTPP_UTILS_API bool open(const path& file);
         HTTPP_UTILS_API bool is_open() const;
         HTTPP_UTILS_API long long size() const; // the bytes it had when it was opened
+        // The file descriptor (a HANDLE on Windows), -1 when closed. For a caller that hands the open file to the system (sendfile); it stays owned by this reader.
+        HTTPP_UTILS_API long long native_handle() const noexcept;
         // Up to `n` bytes at `offset`. The count, 0 at the end of the file, -1 on an error. A short count is not an error.
         HTTPP_UTILS_API long long read_at(long long offset, char* buf, std::size_t n) const;
         HTTPP_UTILS_API void close();

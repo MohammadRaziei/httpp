@@ -612,6 +612,10 @@ struct server::impl {
             if (offset > size) offset = size;
             const long long len = length < 0 ? size - offset : std::min(length, size - offset);
             w.length = len;
+            // The engine sends this with sendfile(2) where it can (ADR-0116); `next` below is for TLS, other systems, and as the same bytes by other means.
+            w.file.owner = in;
+            w.file.handle = in->native_handle();
+            w.file.offset = offset;
             w.next = [in, pos = offset, end = offset + len](std::string& piece) mutable {
                 if (pos >= end) return false;
                 const std::size_t n = static_cast<std::size_t>(std::min<long long>(128 * 1024, end - pos));

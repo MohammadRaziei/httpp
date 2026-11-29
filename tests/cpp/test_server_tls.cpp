@@ -132,6 +132,24 @@ UTEST(httpp_server_tls, keep_alive_and_a_body_of_many_records_round_trip) {
     ASSERT_EQ(200, c.get("/who").status);
 }
 
+// ADR-0116: sendfile cannot encrypt, so a file served over TLS goes through the piece reader. The bytes must be the same.
+UTEST(httpp_server_tls, a_file_is_served_over_tls_whole_and_the_connection_goes_on) {
+    httpp::temp_path area("httpp_tls_file_");
+    std::string data(700 * 1000, '\0');
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<char>('a' + (i * 7 + i / 251) % 26);
+    const httpp::path file = area / "f.bin";
+    file.write_text(data);
+    local_server srv([&](httpp::server& s) {
+        tls_site(s);
+        s.get("/f", [&](const httpp::server_request&, httpp::response& res) { res.file = file; });
+    });
+    auto c = trusting(srv);
+    auto r = c.get("/f");
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(r.body == data);
+    ASSERT_EQ(200, c.get("/who").status); // the same TLS connection goes on
+}
+
 UTEST(httpp_server_tls, a_client_that_does_not_verify_is_served_too_and_one_that_does_refuses_an_unknown_ca) {
     local_server srv(tls_site);
     httpp::client open(https(srv));

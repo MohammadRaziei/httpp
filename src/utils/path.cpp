@@ -368,6 +368,7 @@ path::reader& path::reader::operator=(reader&& other) noexcept {
 path::reader::~reader() { close(); }
 bool path::reader::is_open() const { return h_ != -1; }
 long long path::reader::size() const { return size_; }
+long long path::reader::native_handle() const noexcept { return h_; }
 
 #ifdef _WIN32
 // The same sharing as read_text(): a file that is being read can still be deleted or replaced. (Written without a Windows machine to run it on.)
