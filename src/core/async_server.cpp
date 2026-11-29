@@ -15,10 +15,20 @@
 #endif
 #include <asio.hpp>
 
-#if defined(__linux__)
-#  include <sys/sendfile.h>
-#  include <sys/types.h>
+// sendfile(2) for a file body (ADR-0116): Linux and macOS. The two differ in the call, so send_file_some() below is the only place that knows.
+// Other systems (Windows, the BSDs) keep the piece reader; they would add a branch to send_file_some() and nothing else.
+#if defined(__linux__) || defined(__APPLE__)
+#  define HTTPP_HAS_SENDFILE 1
 #  include <cerrno>
+#  include <sys/socket.h>
+#  include <sys/types.h>
+#  if defined(__linux__)
+#    include <sys/sendfile.h>
+#  else
+#    include <sys/uio.h>
+#  endif
+#else
+#  define HTTPP_HAS_SENDFILE 0
 #endif
 
 #include "llhttp.h"
@@ -36,6 +46,27 @@
 #include <unordered_set>
 
 namespace httpp::detail {
+#if HTTPP_HAS_SENDFILE
+namespace {
+// Sends up to `want` bytes of `fd` from `offset` to the (non-blocking) socket. Returns the bytes sent (> 0), 0 when the file has no byte at
+// that offset, or -1 with errno set (EAGAIN: the socket is full). SIGPIPE is ignored by every asio::io_context (signal_init), so a client that
+// left is an EPIPE here, not a signal.
+ssize_t send_file_some(int socket, int fd, long long offset, std::size_t want) {
+#  if defined(__linux__)
+    off_t o = static_cast<off_t>(offset);
+    return ::sendfile(socket, fd, &o, want);
+#  else
+    // macOS: the length is in and out. On EAGAIN or EINTR it holds what was sent before, which is progress and not an error. At the end of
+    // the file the call succeeds with less than was asked, or with 0.
+    off_t len = static_cast<off_t>(want);
+    const int r = ::sendfile(fd, socket, static_cast<off_t>(offset), &len, nullptr, 0);
+    if (len > 0) return static_cast<ssize_t>(len);
+    return r == 0 ? 0 : -1;
+#  endif
+}
+} // namespace
+#endif
+
 namespace {
 
 using asio::ip::tcp;
@@ -271,7 +302,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         bool writing = false; // a piece is on its way to the socket
     };
     std::shared_ptr<stream_state> stream;
-#if defined(__linux__)
+#if HTTPP_HAS_SENDFILE
     // A file body that goes out with sendfile(2) (ADR-0116): the kernel copies from the file to the socket, nothing is read into the process.
     struct file_state {
         std::shared_ptr<void> owner; // keeps the descriptor open
@@ -579,7 +610,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         tls_goodbye();
         sock.close(ec);
         stream.reset(); // releases a body generator whose client went away
-#if defined(__linux__)
+#if HTTPP_HAS_SENDFILE
         file_tx.reset(); // and the file of a body that was being sent
 #endif
         sent_guard.reset();
@@ -897,7 +928,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
             if (!bodyless && !streaming) out += r.body;
             return write(std::move(out), [self = shared_from_this(), keep] { self->done(keep); });
         }
-#if defined(__linux__)
+#if HTTPP_HAS_SENDFILE
         if (!tls && r.file.handle >= 0 && r.length > 0) { // a plain socket and a body: the kernel moves it (bodyless answers returned above)
             file_state fs;
             fs.owner = std::move(r.file.owner);
@@ -917,7 +948,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         write(std::move(out), [self = shared_from_this()] { self->pump(); });
     }
 
-#if defined(__linux__)
+#if HTTPP_HAS_SENDFILE
     // The head is written: sends the file. sendfile takes what the socket buffer has room for; when it is full the loop waits for the socket
     // to become writable (with the write timeout, like any write) and goes on. A turn is limited, so one fast transfer does not keep the
     // other connections of this loop thread waiting.
@@ -930,9 +961,8 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
                 asio::post(srv.io, [self = shared_from_this()] { self->file_pump(); });
                 return;
             }
-            off_t offset = static_cast<off_t>(f.off);
             const std::size_t want = static_cast<std::size_t>(std::min<long long>(f.left, 4ll << 20));
-            const ssize_t n = ::sendfile(sock.native_handle(), f.fd, &offset, want);
+            const ssize_t n = send_file_some(sock.native_handle(), f.fd, f.off, want);
             if (n > 0) {
                 f.off += n;
                 f.left -= n;

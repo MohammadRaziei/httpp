@@ -537,3 +537,117 @@ UTEST(path, read_text_takes_a_byte_range) {
     ASSERT_TRUE(f.read_text(0, 17000).size() == 17000u);
     f.unlink();
 }
+
+// ---- parts, relative_to, match, glob ----
+
+UTEST(path, parts_are_the_root_and_the_names) {
+    ASSERT_TRUE((path("/a/b").parts() == std::vector<std::string>{"/", "a", "b"}));
+    ASSERT_TRUE((path("a/b").parts() == std::vector<std::string>{"a", "b"}));
+    ASSERT_TRUE((path("C:/a").parts() == std::vector<std::string>{"C:/", "a"}));
+    ASSERT_TRUE((path("/").parts() == std::vector<std::string>{"/"}));
+    ASSERT_TRUE(path("").parts().empty());
+    ASSERT_TRUE(path(".").parts().empty());
+}
+
+UTEST(path, relative_to_strips_a_root_by_whole_parts) {
+    ASSERT_TRUE(path("/data/a/b").relative_to("/data") == path("a/b"));
+    ASSERT_TRUE(path("/data/a/b").relative_to("/data/") == path("a/b"));
+    ASSERT_TRUE(path("/data").relative_to("/data") == path("."));
+    ASSERT_TRUE(path("/a/b").relative_to("/") == path("a/b"));
+    ASSERT_TRUE(path("C:/a/b").relative_to("C:/") == path("a/b"));
+    ASSERT_TRUE(path("a/b").relative_to("a") == path("b"));
+    ASSERT_TRUE(path("a/b").relative_to("") == path("a/b"));
+    // Not inside: an empty path (pathlib raises). "/data2" is not inside "/data".
+    ASSERT_TRUE(path("/data2/x").relative_to("/data").empty());
+    ASSERT_TRUE(path("/other").relative_to("/data").empty());
+    ASSERT_TRUE(path("/abs").relative_to("").empty());
+}
+
+UTEST(path, match_fits_the_last_parts_of_a_relative_pattern_and_the_whole_of_an_absolute_one) {
+    ASSERT_TRUE(path("a/b/c.txt").match("*.txt"));
+    ASSERT_TRUE(path("a/b/c.txt").match("b/*.txt"));
+    ASSERT_TRUE(path("a/b/c.txt").match("a/b/c.txt"));
+    ASSERT_FALSE(path("a/b/c.txt").match("a/*.txt")); // "a" is not the part before the name
+    ASSERT_FALSE(path("a/b/c.txt").match("*.md"));
+    ASSERT_FALSE(path("c.txt").match("b/*.txt"));     // more parts than the path has
+    ASSERT_TRUE(path("/a/b.txt").match("/a/*.txt"));
+    ASSERT_FALSE(path("/x/a/b.txt").match("/a/*.txt")); // an absolute pattern is the whole path
+    ASSERT_FALSE(path("a").match(""));
+}
+
+UTEST(path, match_wildcards_star_is_any_run_and_question_mark_is_one_character) {
+    ASSERT_TRUE(path("file.tar.gz").match("*.gz"));
+    ASSERT_TRUE(path("file.tar.gz").match("f*.*.gz"));
+    ASSERT_TRUE(path("abc").match("a?c"));
+    ASSERT_FALSE(path("ac").match("a?c"));
+    ASSERT_FALSE(path("abbc").match("a?c"));
+    ASSERT_TRUE(path("abc").match("*"));
+    ASSERT_TRUE(path("abc").match("***c"));
+    ASSERT_FALSE(path("abc").match("a*d"));
+    ASSERT_TRUE(path(".hidden").match("*"));          // a dot name fits "*" (pathlib, not a shell)
+    ASSERT_TRUE(path("a*b").match("a*b"));            // the star in the pattern is a wildcard; a literal star in a name fits it too
+    // ? is one UTF-8 character, not one byte.
+    ASSERT_TRUE(path("caf\xC3\xA9").match("caf?"));
+    ASSERT_FALSE(path("caf\xC3\xA9").match("caf??"));
+    ASSERT_TRUE(path("\xE2\x82\xAC.txt").match("?.txt")); // a three byte character
+#ifdef _WIN32
+    ASSERT_TRUE(path("A.TXT").match("*.txt")); // the Windows file system does not tell the case apart
+#else
+    ASSERT_FALSE(path("A.TXT").match("*.txt"));
+#endif
+}
+
+UTEST(path, glob_lists_the_names_that_fit_sorted_and_hidden_ones_too) {
+    temp_path area("httpp_path_glob_");
+    (area / "b.txt").write_text("b");
+    (area / "a.txt").write_text("a");
+    (area / "c.md").write_text("c");
+    (area / ".hidden.txt").write_text("h");
+    ASSERT_TRUE((area / "sub").mkdir());
+    (area / "sub" / "d.txt").write_text("d");
+    const auto txt = area.get().glob("*.txt");
+    ASSERT_EQ(3u, txt.size());
+    ASSERT_TRUE(txt[0] == area / ".hidden.txt");
+    ASSERT_TRUE(txt[1] == area / "a.txt");
+    ASSERT_TRUE(txt[2] == area / "b.txt");
+    ASSERT_EQ(5u, area.get().glob("*").size()); // 4 files and the folder
+    ASSERT_EQ(1u, area.get().glob("?.md").size());
+    ASSERT_TRUE(area.get().glob("*.rs").empty());
+}
+
+UTEST(path, glob_goes_through_folders_part_by_part_and_a_plain_name_is_looked_up) {
+    temp_path area("httpp_path_glob_");
+    ASSERT_TRUE((area / "x").mkdir());
+    ASSERT_TRUE((area / "y").mkdir());
+    ASSERT_TRUE((area / "z").mkdir());
+    (area / "x" / "readme.txt").write_text("1");
+    (area / "y" / "readme.txt").write_text("2");
+    (area / "z" / "other.txt").write_text("3");
+    (area / "top.txt").write_text("4"); // a file is not entered by "*/"
+    const auto r = area.get().glob("*/readme.txt");
+    ASSERT_EQ(2u, r.size());
+    ASSERT_TRUE(r[0] == area / "x" / "readme.txt");
+    ASSERT_TRUE(r[1] == area / "y" / "readme.txt");
+    ASSERT_EQ(1u, area.get().glob("x/readme.txt").size()); // no wildcard: asked for, not listed
+    ASSERT_TRUE(area.get().glob("x/missing.txt").empty());
+    ASSERT_EQ(3u, area.get().glob("*/*.txt").size());
+    ASSERT_TRUE(area.get().glob("top.txt/*").empty()); // a file has no entries
+}
+
+UTEST(path, glob_matches_nothing_for_a_recursive_an_absolute_or_an_empty_pattern_and_for_a_missing_folder) {
+    temp_path area("httpp_path_glob_");
+    (area / "a.txt").write_text("a");
+    ASSERT_TRUE(area.get().glob("**/*.txt").empty());
+    ASSERT_TRUE(area.get().glob("/*.txt").empty());
+    ASSERT_TRUE(area.get().glob("").empty());
+    ASSERT_TRUE(area.get().glob(".").empty());
+    ASSERT_TRUE((area / "nowhere").glob("*").empty());
+}
+
+UTEST(path, glob_finds_names_that_are_not_ascii) {
+    temp_path area("httpp_path_glob_");
+    (area / "caf\xC3\xA9.txt").write_text("1");
+    (area / "tea.txt").write_text("2");
+    ASSERT_EQ(1u, area.get().glob("caf?.txt").size());
+    ASSERT_EQ(2u, area.get().glob("*.txt").size());
+}

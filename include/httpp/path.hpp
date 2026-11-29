@@ -13,7 +13,7 @@
 // It is also the file system of httpp (ADR-0054, merged into path by ADR-0054): httpp uses no std::filesystem, which the
 // macOS 10.13 wheels do not have. On Windows every call goes through the wide API, so a non-ASCII name works.
 // std::string and const char* convert to it implicitly, so a function that takes `const path&` still accepts
-// the strings it took before. Not covered: iterating the parts, relative_to, glob, permissions, copying.
+// the strings it took before. Not covered: recursive glob ("**"), character classes in a pattern, permissions, copying.
 
 #include "httpp/export.hpp"
 
@@ -79,6 +79,16 @@ public:
     friend bool operator!=(const path& a, const path& b) { return a.text_ != b.text_; }
     friend bool operator<(const path& a, const path& b) { return a.text_ < b.text_; }
 
+    // The parts (pathlib: parts): "/a/b" -> "/", "a", "b"; "C:/a" -> "C:/", "a"; "a/b" -> "a", "b"; "" and "." -> none.
+    HTTPP_UTILS_API std::vector<std::string> parts() const;
+    // This path below `root` (pathlib: relative_to): "/data/a/b" below "/data" is "a/b", and a path below itself is ".". Text only, whole parts.
+    // pathlib raises ValueError when this is not inside `root`; here the result is an empty path then (is_relative_to() tells beforehand).
+    HTTPP_UTILS_API path relative_to(const path& root) const;
+    // Does this path fit `pattern` (pathlib: match)? A relative pattern is matched against the last parts ("a/b/c.txt" fits "*.txt" and "b/*.txt");
+    // an absolute pattern against the whole path. A part is matched with * (any run, not '/') and ? (one character); everything else is literal.
+    // Windows folds the case of ASCII letters, as its file system does; elsewhere the case counts. Nothing touches the disk.
+    HTTPP_UTILS_API bool match(const std::string& pattern) const;
+
     // The text with '/' separators (pathlib: as_posix). A path already is that; str() is the same string.
     const std::string& as_posix() const { return text_; }
 
@@ -115,6 +125,12 @@ public:
     HTTPP_UTILS_API path resolve() const;
     // The entries of a directory without "." and "..", in no particular order. False when it cannot be read.
     HTTPP_UTILS_API bool iterdir(std::vector<path>& entries) const;
+    // The entries that fit `pattern`, sorted (pathlib: glob, but not recursive). The pattern is relative and may have several parts
+    // ("*/readme.txt"); each part is matched like match() does it, a part without * and ? is looked up without listing the folder, and a hidden
+    // name fits "*" (as in pathlib). A part that is not the last must be a directory. No "**": a pattern with one, an absolute pattern and an
+    // empty one match nothing. An unreadable folder contributes nothing. "" as this path means the current directory, and the results then
+    // have no prefix.
+    HTTPP_UTILS_API std::vector<path> glob(const std::string& pattern) const;
     // A regular file this process may run (Windows: a file that exists).
     HTTPP_UTILS_API bool is_executable() const;
     HTTPP_UTILS_API bool exists() const;

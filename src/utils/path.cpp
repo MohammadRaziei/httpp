@@ -2,6 +2,7 @@
 
 #include "httpp/utils.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <atomic>
@@ -346,6 +347,140 @@ void path::write_text_atomic(const std::string& data) const {
         tmp.unlink();
         throw std::runtime_error("cannot replace " + text_);
     }
+}
+
+// ---- parts, relative_to, match, glob (text-only first, then the disk) -----------------------------------------------
+
+namespace {
+
+std::size_t code_point_len(unsigned char c) {
+    if (c < 0x80) return 1;
+    if ((c >> 5) == 0x6) return 2;
+    if ((c >> 4) == 0xE) return 3;
+    if ((c >> 3) == 0x1E) return 4;
+    return 1; // a stray byte of invalid UTF-8 counts as one character
+}
+
+bool same_byte(char a, char b) {
+#ifdef _WIN32
+    if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+#endif
+    return a == b;
+}
+
+// * matches any run of characters, ? exactly one (a whole UTF-8 character); everything else must be equal. One part of a path, so no '/'.
+bool glob_match(const std::string& pat, const std::string& name) {
+    const char* p = pat.data();
+    const char* const pe = p + pat.size();
+    const char* n = name.data();
+    const char* const ne = n + name.size();
+    const char* star_p = nullptr;
+    const char* star_n = nullptr;
+    const auto step = [ne](const char* at) {
+        const std::size_t len = code_point_len(static_cast<unsigned char>(*at));
+        return std::min<std::size_t>(len, static_cast<std::size_t>(ne - at));
+    };
+    while (n < ne) {
+        if (p < pe && *p == '*') {
+            star_p = p++;
+            star_n = n;
+        } else if (p < pe && *p == '?') {
+            ++p;
+            n += step(n);
+        } else if (p < pe && same_byte(*p, *n)) {
+            ++p;
+            ++n;
+        } else if (star_p) { // the last * takes one more character and the rest is tried again
+            p = star_p + 1;
+            star_n += step(star_n);
+            n = star_n;
+        } else {
+            return false;
+        }
+    }
+    while (p < pe && *p == '*') ++p;
+    return p == pe;
+}
+
+bool has_wildcard(const std::string& part) { return part.find_first_of("*?") != std::string::npos; }
+
+} // namespace
+
+std::vector<std::string> path::parts() const {
+    std::vector<std::string> out;
+    if (text_.empty() || text_ == ".") return out;
+    std::size_t i = 0;
+    if (text_[0] == '/') {
+        out.push_back("/");
+        i = 1;
+    } else if (text_.size() >= 3 && text_[1] == ':' && text_[2] == '/') {
+        out.push_back(text_.substr(0, 3));
+        i = 3;
+    }
+    while (i < text_.size()) {
+        std::size_t j = text_.find('/', i);
+        if (j == std::string::npos) j = text_.size();
+        out.push_back(text_.substr(i, j - i));
+        i = j + 1;
+    }
+    return out;
+}
+
+path path::relative_to(const path& root) const {
+    if (root.empty() || root.text_ == ".") return is_absolute() ? path() : *this;
+    if (!is_relative_to(root)) return path();
+    std::size_t n = root.text_.size();
+    while (n > 0 && root.text_[n - 1] == '/') --n; // as in is_relative_to: "/data/" is "/data"; "/" and "C:/" keep "" and "C:"
+    std::string rest = text_.substr(n);
+    const std::size_t first = rest.find_first_not_of('/');
+    rest = first == std::string::npos ? std::string() : rest.substr(first);
+    return rest.empty() ? path(".") : path(rest);
+}
+
+bool path::match(const std::string& pattern) const {
+    const path pat(pattern);
+    if (pat.empty()) return false;
+    const std::vector<std::string> want = pat.parts();
+    const std::vector<std::string> have = parts();
+    if (want.empty() || want.size() > have.size()) return false;
+    if (pat.is_absolute() && want.size() != have.size()) return false; // an absolute pattern fits the whole path
+    for (std::size_t i = 0; i < want.size(); ++i) {
+        const std::string& w = want[want.size() - 1 - i];
+        const std::string& h = have[have.size() - 1 - i];
+        if (!glob_match(w, h)) return false;
+    }
+    return true;
+}
+
+std::vector<path> path::glob(const std::string& pattern) const {
+    std::vector<path> found;
+    const path pat(pattern);
+    if (pat.empty() || pat.is_absolute() || pattern.find("**") != std::string::npos) return found;
+    const std::vector<std::string> segments = pat.parts();
+    if (segments.empty()) return found; // "."
+    std::vector<path> level{*this};
+    for (std::size_t i = 0; i < segments.size() && !level.empty(); ++i) {
+        const std::string& segment = segments[i];
+        const bool last = i + 1 == segments.size();
+        std::vector<path> next;
+        for (const path& dir : level) {
+            if (!has_wildcard(segment)) { // a name: ask for it, no need to list the folder
+                const path candidate = dir / segment;
+                if (last ? candidate.exists() : candidate.is_dir()) next.push_back(candidate);
+                continue;
+            }
+            std::vector<path> entries;
+            if (!(dir.empty() ? path(".") : dir).iterdir(entries)) continue;
+            for (const path& e : entries) {
+                const path shown = dir.empty() ? path(e.name()) : e; // "." / name is not shown with its "./"
+                if (glob_match(segment, e.name().str()) && (last || e.is_dir())) next.push_back(shown);
+            }
+        }
+        level = std::move(next);
+    }
+    std::sort(level.begin(), level.end());
+    return level;
 }
 
 // ---- path::reader (ADR-0115) -----------------------------------------------------------------------------------
