@@ -745,6 +745,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     void start() {
         std::error_code pec;
         sock.non_blocking(true, pec); // the inline send in write() must never wait; asio's own operations are fine with it
+        inline_send_ok = !pec;        // when the switch failed, write() never sends inline: a blocking send would stall the whole loop
         const auto ep = sock.remote_endpoint(pec);
         if (!pec) {
             auto a = ep.address();
@@ -874,21 +875,48 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     // most this many nest, then the send goes by the completion port as before.
     static constexpr int max_inline_sends = 4;
     int inline_sends = 0;
+    bool inline_send_ok = false; // set in start(): true only when the socket is in non-blocking mode, so write_some can never wait
+
+    // Keeps the nesting count right on every way out of the inline branch.
+    struct inline_depth {
+        int& depth;
+        explicit inline_depth(int& d) : depth(d) { ++depth; }
+        ~inline_depth() { --depth; }
+        inline_depth(const inline_depth&) = delete;
+        inline_depth& operator=(const inline_depth&) = delete;
+    };
+
+    enum class inline_result { sent_all, partly_sent, failed };
+
+    // One send of wbuf on a plain socket, without waiting. On a partial send the sent part is dropped from wbuf, so what is left goes by the
+    // completion port as usual. A full buffer (would_block) or a signal (interrupted) is not an error: nothing was sent, all of wbuf is left.
+    inline_result send_inline() {
+        std::error_code ec;
+        const std::size_t n = sock.write_some(asio::buffer(wbuf), ec);
+        if (!ec) {
+            if (n == wbuf.size()) return inline_result::sent_all;
+            wbuf.erase(0, n);
+            return inline_result::partly_sent;
+        }
+        if (ec == asio::error::would_block || ec == asio::error::try_again || ec == asio::error::interrupted) return inline_result::partly_sent;
+        return inline_result::failed;
+    }
 
     void write(std::string data, std::function<void()> then) {
         wbuf = std::move(data);
-        if (!tls && inline_sends < max_inline_sends) {
+        if (inline_send_ok && !tls && inline_sends < max_inline_sends) {
             // A plain socket and an answer that fits what the kernel takes right now (nearly always): send it here and go on. asio's async_write
             // would try the same send, then queue the completion, and the loop would poll the reactor once more before it runs it.
-            std::error_code ec;
-            const std::size_t n = sock.write_some(asio::buffer(wbuf), ec);
-            if (!ec && n == wbuf.size()) {
-                struct nest { int& d; explicit nest(int& x) : d(x) { ++d; } ~nest() { --d; } } guard(inline_sends);
+            switch (send_inline()) {
+            case inline_result::sent_all: {
+                const auto self = shared_from_this(); // then() may close the connection: it stays alive until the depth guard below is gone
+                const inline_depth guard(inline_sends);
                 then();
                 return;
             }
-            if (ec && ec != asio::error::would_block && ec != asio::error::try_again && ec != asio::error::interrupted) return close();
-            if (!ec) wbuf.erase(0, n); // part went out: the rest goes the usual way
+            case inline_result::failed: return close();
+            case inline_result::partly_sent: break;
+            }
         }
         arm(srv.write_to.load());
         io_write(wbuf, [self = shared_from_this(), then = std::move(then)](std::error_code ec, std::size_t) {

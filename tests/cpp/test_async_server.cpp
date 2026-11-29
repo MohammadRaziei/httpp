@@ -187,6 +187,53 @@ UTEST(async_server, a_long_pipelined_burst_is_answered_in_full_and_in_order) {
     }
 }
 
+UTEST(async_server, an_answer_larger_than_the_socket_buffers_arrives_whole_and_the_connection_stays_usable) {
+    // The inline send takes only what the kernel accepts at once. The rest must go the usual way, in order, with no byte lost or repeated.
+    constexpr std::size_t bytes_per_kibibyte = 1024;
+    constexpr std::size_t large_body_bytes = 16 * bytes_per_kibibyte * bytes_per_kibibyte;
+    constexpr std::size_t alphabet_size = 26; // the body cycles through the letters, so a lost or repeated byte shows
+    constexpr auto reader_delay = 300ms;      // nobody reads meanwhile, so the send buffers fill and the answer cannot go out in one call
+    constexpr int patient_ms = 20000;
+    const std::string head_end = "\r\n\r\n";
+    std::string big(large_body_bytes, '\0');
+    for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>('a' + i % alphabet_size);
+    fixture f([&](const http_request& r) { return r.target == "/big" ? text(200, big) : text(200, r.target); });
+    raw_client c(f.port);
+    c.send("GET /big HTTP/1.1\r\nHost: t\r\n\r\n");
+    std::this_thread::sleep_for(reader_delay);
+    ASSERT_TRUE(c.read_until([&](const std::string& b) {
+        const std::size_t p = b.find(head_end);
+        return p != std::string::npos && b.size() >= p + head_end.size() + big.size();
+    }, patient_ms));
+    const std::size_t body_at = c.buf.find(head_end) + head_end.size();
+    ASSERT_EQ(big.size(), c.buf.size() - body_at);
+    ASSERT_TRUE(c.buf.compare(body_at, std::string::npos, big) == 0);
+    c.buf.clear();
+    c.send("GET /after HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(c.has(head_end + "/after"));
+}
+
+UTEST(async_server, a_client_that_resets_in_the_middle_of_a_pipelined_burst_does_not_hurt_the_engine) {
+    // The inline send meets ECONNRESET or EPIPE here. The connection must close once, without a crash, and the engine must go on serving.
+    constexpr int burst_requests = 200;
+    constexpr int rounds = 20;
+    constexpr int reset_linger_seconds = 0; // linger on with zero seconds makes close() send RST instead of FIN
+    constexpr std::size_t body_bytes = 4096;
+    fixture f([](const http_request&) { return text(200, std::string(body_bytes, 'x')); });
+    std::string burst;
+    for (int i = 0; i < burst_requests; ++i) burst += "GET /r HTTP/1.1\r\nHost: t\r\n\r\n";
+    for (int round = 0; round < rounds; ++round) {
+        raw_client c(f.port);
+        c.send(burst);
+        std::error_code ignore;
+        c.sock.set_option(asio::socket_base::linger(true, reset_linger_seconds), ignore);
+        c.sock.close(ignore);
+    }
+    raw_client alive(f.port);
+    alive.send("GET /alive HTTP/1.1\r\nHost: t\r\n\r\n");
+    ASSERT_TRUE(alive.has("Content-Length: " + std::to_string(body_bytes)));
+}
+
 UTEST(async_server, a_request_arriving_a_byte_at_a_time_is_served) {
     fixture f([](const http_request& r) { return text(200, r.body); });
     raw_client c(f.port);
