@@ -15,17 +15,23 @@
 #endif
 #include <asio.hpp>
 
-// sendfile(2) for a file body (ADR-0116): Linux and macOS. The two differ in the call, so send_file_some() below is the only place that knows.
-// Other systems (Windows, the BSDs) keep the piece reader; they would add a branch to send_file_some() and nothing else.
-#if defined(__linux__) || defined(__APPLE__)
+// A file body that the kernel sends (ADR-0116): sendfile(2) on Linux and macOS, TransmitFile on Windows. The POSIX two differ in the call, so
+// send_file_some() below is the only place that knows; Windows completes through the IO completion port and has its own file_pump().
+// Other systems (the BSDs) keep the piece reader; they would add a branch to send_file_some() and nothing else.
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 #  define HTTPP_HAS_SENDFILE 1
-#  include <cerrno>
-#  include <sys/socket.h>
-#  include <sys/types.h>
-#  if defined(__linux__)
-#    include <sys/sendfile.h>
+#  if defined(_WIN32)
+#    include <cstdint>
+#    include <mswsock.h> // TransmitFile; the library (mswsock) is linked by CMakeLists.txt
 #  else
-#    include <sys/uio.h>
+#    include <cerrno>
+#    include <sys/socket.h>
+#    include <sys/types.h>
+#    if defined(__linux__)
+#      include <sys/sendfile.h>
+#    else
+#      include <sys/uio.h>
+#    endif
 #  endif
 #else
 #  define HTTPP_HAS_SENDFILE 0
@@ -46,7 +52,7 @@
 #include <unordered_set>
 
 namespace httpp::detail {
-#if HTTPP_HAS_SENDFILE
+#if HTTPP_HAS_SENDFILE && !defined(_WIN32)
 namespace {
 // Sends up to `want` bytes of `fd` from `offset` to the (non-blocking) socket. Returns the bytes sent (> 0), 0 when the file has no byte at
 // that offset, or -1 with errno set (EAGAIN: the socket is full). SIGPIPE is ignored by every asio::io_context (signal_init), so a client that
@@ -305,11 +311,18 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
 #if HTTPP_HAS_SENDFILE
     // A file body that goes out with sendfile(2) (ADR-0116): the kernel copies from the file to the socket, nothing is read into the process.
     struct file_state {
-        std::shared_ptr<void> owner; // keeps the descriptor open
-        int fd = -1;
+        std::shared_ptr<void> owner; // keeps the descriptor (a HANDLE on Windows) open
+        long long handle = -1;
         long long off = 0;
         long long left = 0;
         bool keep = false;
+#if defined(_WIN32)
+        // Windows only: if TransmitFile refuses before one byte of the body is out (a handle it does not like), the same bytes go by the piece
+        // reader instead of the connection being dropped.
+        std::function<bool(std::string&)> fallback;
+        long long total = 0;
+        bool sent_any = false;
+#endif
     };
     std::optional<file_state> file_tx;
 #endif
@@ -932,10 +945,14 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         if (!tls && r.file.handle >= 0 && r.length > 0) { // a plain socket and a body: the kernel moves it (bodyless answers returned above)
             file_state fs;
             fs.owner = std::move(r.file.owner);
-            fs.fd = static_cast<int>(r.file.handle);
+            fs.handle = r.file.handle;
             fs.off = r.file.offset;
             fs.left = r.length;
             fs.keep = keep;
+#if defined(_WIN32)
+            fs.fallback = std::move(r.next);
+            fs.total = r.length;
+#endif
             file_tx = std::move(fs);
             return write(std::move(out), [self = shared_from_this()] { self->file_pump(); });
         }
@@ -948,7 +965,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         write(std::move(out), [self = shared_from_this()] { self->pump(); });
     }
 
-#if HTTPP_HAS_SENDFILE
+#if HTTPP_HAS_SENDFILE && !defined(_WIN32)
     // The head is written: sends the file. sendfile takes what the socket buffer has room for; when it is full the loop waits for the socket
     // to become writable (with the write timeout, like any write) and goes on. A turn is limited, so one fast transfer does not keep the
     // other connections of this loop thread waiting.
@@ -962,7 +979,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
                 return;
             }
             const std::size_t want = static_cast<std::size_t>(std::min<long long>(f.left, 4ll << 20));
-            const ssize_t n = send_file_some(sock.native_handle(), f.fd, f.off, want);
+            const ssize_t n = send_file_some(sock.native_handle(), static_cast<int>(f.handle), f.off, want);
             if (n > 0) {
                 f.off += n;
                 f.left -= n;
@@ -989,6 +1006,58 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         const bool keep = f.keep;
         file_tx.reset();
         done(keep);
+    }
+#endif
+
+#if defined(_WIN32)
+    // The head is written: sends the file with TransmitFile, 4 MiB at a time, each through the completion port (the write timeout covers one
+    // such piece, like any write). The file offset goes in the OVERLAPPED. Nothing runs on this thread while the kernel sends.
+    void file_pump() {
+        if (closed || !file_tx) return;
+        file_state& f = *file_tx;
+        if (f.left <= 0) {
+            const bool keep = f.keep;
+            file_tx.reset();
+            return done(keep);
+        }
+        const DWORD want = static_cast<DWORD>(std::min<long long>(f.left, 4ll << 20));
+        asio::windows::overlapped_ptr ov(srv.io, [self = shared_from_this(), want](const std::error_code& ec, std::size_t sent) { self->file_sent(ec, sent, want); });
+        OVERLAPPED* o = ov.get();
+        o->Offset = static_cast<DWORD>(static_cast<unsigned long long>(f.off) & 0xFFFFFFFFu);
+        o->OffsetHigh = static_cast<DWORD>(static_cast<unsigned long long>(f.off) >> 32);
+        arm(srv.write_to.load());
+        const BOOL ok = ::TransmitFile(sock.native_handle(), reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(f.handle)), want, 0, o, nullptr, 0);
+        const DWORD err = ::GetLastError();
+        if (!ok && err != ERROR_IO_PENDING) ov.complete(std::error_code(static_cast<int>(err), std::system_category()), 0); // the handler runs with the error
+        else ov.release();                                                                                                 // the completion port calls the handler
+    }
+
+    void file_sent(const std::error_code& ec, std::size_t sent, DWORD want) {
+        if (closed || !file_tx) return;
+        disarm();
+        file_state& f = *file_tx;
+        if (ec) {
+            if (!f.sent_any && f.fallback && ec != asio::error::operation_aborted) return file_fallback(ec);
+            return close();
+        }
+        if (sent == 0) sent = want; // a completed TransmitFile reports all it was asked to send
+        f.sent_any = true;
+        f.off += static_cast<long long>(sent);
+        f.left -= static_cast<long long>(sent);
+        file_pump();
+    }
+
+    // TransmitFile refused before a byte of the body went out: the same bytes go by the piece reader.
+    void file_fallback(const std::error_code& ec) {
+        HTTPP_LIB_LOG(warning) << "TransmitFile failed (" << ec.message() << "): sending the file by pieces";
+        file_state f = std::move(*file_tx);
+        file_tx.reset();
+        stream = std::make_shared<stream_state>();
+        stream->next = std::move(f.fallback);
+        stream->length = f.total;
+        stream->chunked = false;
+        stream->keep = f.keep;
+        pump();
     }
 #endif
 

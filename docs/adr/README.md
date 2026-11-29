@@ -78,7 +78,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0113](0113-client-uploads-streamed-bodies-and-multipart.md) | Client uploads: `field`, `file`, `file_data`, `body_file` and `progress` on `request`, a body read while it is sent, `curl -F` and a streamed `-T`; no `upload` class |
 | [0114](0114-a-streamed-body-is-read-one-piece-ahead.md) | A streamed body is read one piece ahead while the previous piece is written, and a served file is opened once |
 | [0115](0115-a-served-file-is-read-from-one-open-handle.md) | A served file is read from one open handle, with its own offset for every piece |
-| [0116](0116-a-served-file-is-sent-with-sendfile-where-the-socket-is-plain.md) | A served file is sent with sendfile(2) where the socket is plain (Linux, macOS; no TLS) |
+| [0116](0116-a-served-file-is-sent-with-sendfile-where-the-socket-is-plain.md) | A served file is sent by the kernel where the socket is plain (sendfile on Linux and macOS, TransmitFile on Windows; no TLS) |
 | [0117](0117-path-gets-parts-relative-to-match-and-a-small-glob.md) | `path` gets `parts`, `relative_to`, `match` and a small, non-recursive `glob` |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 

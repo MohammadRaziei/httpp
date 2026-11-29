@@ -586,7 +586,7 @@ UTEST(async_server, a_client_that_leaves_while_the_next_piece_is_being_read_rele
     ASSERT_TRUE(released); // the generator (and the piece read ahead) is gone while the server still runs
 }
 
-// ---- ADR-0116: a file body goes out with sendfile(2) on Linux and macOS over a plain socket; everywhere else the same bytes come from `next` ----
+// ---- ADR-0116: a file body goes out with sendfile(2) on Linux and macOS and TransmitFile on Windows over a plain socket; everywhere else the same bytes come from `next` ----
 
 namespace {
 
@@ -652,8 +652,8 @@ UTEST(async_server, a_file_body_arrives_whole_and_where_sendfile_exists_is_not_r
     ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 20000));
     ASSERT_TRUE(c.buf.find("Content-Length: " + std::to_string(size) + "\r\n") != std::string::npos);
     ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
-#if defined(__linux__) || defined(__APPLE__)
-    ASSERT_EQ(0, calls->load()); // the kernel moved it: `next` was never called
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+    ASSERT_EQ(0, calls->load()); // the kernel moved it: `next` was never called (on Windows TransmitFile may refuse and fall back to `next`; CI then tells)
 #else
     ASSERT_TRUE(calls->load() > 0);
 #endif

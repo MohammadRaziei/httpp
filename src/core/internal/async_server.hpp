@@ -71,7 +71,7 @@ struct wire_response {
     std::function<bool(std::string&)> next;
     long long length = -1;
     // A file body that the engine may send without reading it: sendfile(2), ADR-0116. `handle` is an open file descriptor that `owner`
-    // keeps open, `offset` is where the body starts in it, and `length` (above, >= 0) is how many bytes. The engine uses it only on Linux and macOS, on
+    // keeps open, `offset` is where the body starts in it, and `length` (above, >= 0) is how many bytes. The engine uses it only on Linux, macOS and Windows, on
     // a plain socket (not TLS), for a body that is not empty and not for HEAD. In every other case it ignores it and calls `next`, which
     // must produce the same bytes, so a caller sets both.
     struct file_range {

@@ -1,6 +1,6 @@
-# ADR-0116: A served file is sent with sendfile(2) where the socket is plain (Linux, macOS)
+# ADR-0116: A served file is sent by the kernel where the socket is plain (sendfile on Linux and macOS, TransmitFile on Windows)
 
-- **Status:** implemented. Linux: built and measured, 8 new tests, the whole C++ suite (851) and the Python suite (990 passed, 12 skipped). macOS: written the same way (the call differs, see below) but not built or run in the development environment; the same tests run there in CI. Windows and the BSDs keep the piece reader of ADR-0114 and ADR-0115.
+- **Status:** implemented. Linux: built and measured, 8 new tests, the whole C++ suite (851) and the Python suite (990 passed, 12 skipped). macOS and Windows: written but not built or run in the development environment; the same tests run there in CI. The Windows code was only syntax-checked with a MinGW cross compiler (everything of `async_server.cpp` and `path.cpp` compiles except two errors that are old and MinGW's own, `std::fstream::open` with a wide string in `path.hpp`). The BSDs keep the piece reader of ADR-0114 and ADR-0115.
 - **Date:** 2026-11-29
 - **Decided by:** the project owner, after the benchmark part `file` showed httpp using more server CPU per request than a bare ASGI app (82.8 us against 59.5 us), and he asked to implement `sendfile`.
 - **Source:** `src/core/async_server.cpp` (`file_state`, `file_pump`), `src/core/internal/async_server.hpp` (`wire_response::file`), `src/core/server.cpp` (the file answer), `include/httpp/path.hpp` (`path::reader::native_handle`)
@@ -13,9 +13,9 @@ After ADR-0114 and ADR-0115 a file of 256 KiB is still read into the process in 
 ## Decision
 
 1. **The engine can send a file body with `sendfile(2)`.** `wire_response` has a `file` member: an open descriptor, the offset where the body starts, and an owner that keeps the descriptor open. The length is the existing `length`. The server sets it for a served file next to `next`; `next` stays and gives the same bytes.
-2. **When it is used.** On Linux and macOS, on a plain socket (no TLS), when the body is not empty and the request is not HEAD. After the head is written the loop thread calls `sendfile` on the socket. When the socket buffer is full (`EAGAIN`) it waits with `async_wait(wait_write)` under the write timeout, like any write, and goes on when the socket can take more. No pool thread is involved at all.
+2. **When it is used.** On Linux, macOS and Windows, on a plain socket (no TLS), when the body is not empty and the request is not HEAD. After the head is written the loop thread calls `sendfile` on the socket. When the socket buffer is full (`EAGAIN`) it waits with `async_wait(wait_write)` under the write timeout, like any write, and goes on when the socket can take more. No pool thread is involved at all.
 3. **Fairness.** A turn sends at most 8 MiB and then posts itself again, and one call asks for at most 4 MiB, so one fast transfer does not keep the other connections of the loop thread waiting.
-4. **Every other case is unchanged:** TLS, compression (which never touches files anyway), other systems (Windows, the BSDs), an empty range, HEAD. They use `next` as before.
+4. **Every other case is unchanged:** TLS, compression (which never touches files anyway), other systems (the BSDs), an empty range, HEAD. They use `next` as before.
 5. **A file that is shorter than announced** (changed during the transfer): `sendfile` returns 0 with bytes left, the engine logs a warning and drops the connection, as the piece reader does.
 6. **The descriptor is released** when the answer is complete, when the connection closes (the client left, a timeout, a reset), and with the server.
 
@@ -39,7 +39,8 @@ The latency of the 256 KiB file is noisy on this machine (the same build moved b
 - `sendfile` reads the page cache at the moment of the call. A file that is overwritten in place during the transfer can mix old and new bytes, as with the piece reader; a file that is replaced (a new inode) is not affected, the descriptor keeps the old one.
 - The two systems differ in the call, and one function, `send_file_some()` in `async_server.cpp`, is the only place that knows. Linux: `sendfile(out_fd, in_fd, &offset, count)` returns the bytes sent. macOS: `sendfile(fd, socket, offset, &len, nullptr, 0)` has the length in and out; on `EAGAIN` or `EINTR` it holds the bytes sent before, which counts as progress, and at the end of the file it returns 0 with less than asked, which the engine treats as a file that ended early.
 - SIGPIPE: `sendfile` has no `MSG_NOSIGNAL`. Every `asio::io_context` ignores SIGPIPE when it is made (`signal_init`), so a client that left is an `EPIPE`, not a signal. macOS sockets also get `SO_NOSIGPIPE` from asio.
-- Windows (`TransmitFile` over IOCP) and the BSDs (`sendfile` with yet another signature) can be added as one more branch of `send_file_some()` and the guard `HTTPP_HAS_SENDFILE`, without changing the callers. They are not written, because they could not be built or run here.
+- Windows has its own `file_pump()`: `TransmitFile` through `asio::windows::overlapped_ptr`, 4 MiB at a time, with the file offset in the `OVERLAPPED`; the completion port calls back, nothing runs on the loop thread while the kernel sends, and the write timeout covers one piece. The reader opens the file with `FILE_FLAG_SEQUENTIAL_SCAN` (the hint `TransmitFile` asks for; reads at an offset still work). If `TransmitFile` refuses before one byte of the body is out (a handle or a state it does not like), the engine logs it and sends the same file by the piece reader, so a Windows quirk costs speed and not the download; after the first byte an error drops the connection. This fallback is what keeps a blind-written branch from being a risk to users. The test that checks that `next` is never called fails on Windows if the fallback happens, so CI shows it.
+- The BSDs (`sendfile` with yet another signature) can be added as one more branch of `send_file_some()` and the guard `HTTPP_HAS_SENDFILE`, without changing the callers. They are not written, because they could not be built or run here.
 
 ## Rejected
 
