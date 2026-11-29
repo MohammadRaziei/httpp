@@ -1,5 +1,5 @@
 {
- "date": "2026-11-14T19:29:22+0330",
+ "date": "2026-11-29T06:35:25+0330",
  "purpose": "published",
  "hardware": {
   "cpu": "13th Gen Intel(R) Core(TM) i7-13620H",
@@ -14,7 +14,7 @@
   "memory_gib": 30.5,
   "swap_gib": 8.0,
   "os": "Ubuntu 26.04.1 LTS",
-  "kernel": "7.0.0-42-generic",
+  "kernel": "7.0.0-44-generic",
   "wsl": false,
   "model": "ASUSTeK COMPUTER INC. ROG Zephyrus G16 GU603VV_GU603VV",
   "is_laptop": true,
@@ -24,7 +24,7 @@
  "load_cpus": "8-15",
  "governor": "performance",
  "turbo_disabled": "0",
- "tree": "6816fae4f6",
+ "tree": "065b05a893",
  "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
  "drogon": true,
  "note": "drogon v1.9.14, jsoncpp 1.9.6, static, Release",
@@ -48,8 +48,13 @@
    "latency",
    "ws",
    "idle",
-   "client"
-  ]
+   "client",
+   "upload",
+   "file",
+   "mw"
+  ],
+  "upload_bytes": 65536,
+  "file_bytes": 262144
  },
  "idle_conns_measured": 10000,
  "schema": 1,
