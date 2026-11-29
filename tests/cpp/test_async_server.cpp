@@ -169,6 +169,24 @@ UTEST(async_server, pipelined_requests_are_answered_in_order) {
     ASSERT_EQ(3, f.requests.load());
 }
 
+UTEST(async_server, a_long_pipelined_burst_is_answered_in_full_and_in_order) {
+    // Each answer is sent inline and the next request is read from what is left over, so a burst must not nest without limit.
+    fixture f([](const http_request& r) { return text(200, r.target); });
+    raw_client c(f.port);
+    constexpr int n = 500;
+    std::string burst;
+    for (int i = 0; i < n; ++i) burst += "GET /r" + std::to_string(i) + " HTTP/1.1\r\nHost: t\r\n\r\n";
+    c.send(burst);
+    ASSERT_TRUE(c.has("\r\n\r\n/r" + std::to_string(n - 1)));
+    ASSERT_EQ(static_cast<size_t>(n), count(c.buf, "HTTP/1.1 200"));
+    size_t at = 0;
+    for (int i = 0; i < n; ++i) {
+        const size_t p = c.buf.find("\r\n\r\n/r" + std::to_string(i), at);
+        ASSERT_TRUE(p != std::string::npos);
+        at = p;
+    }
+}
+
 UTEST(async_server, a_request_arriving_a_byte_at_a_time_is_served) {
     fixture f([](const http_request& r) { return text(200, r.body); });
     raw_client c(f.port);

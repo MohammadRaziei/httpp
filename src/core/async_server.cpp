@@ -744,6 +744,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     std::string peer;         // text of the other end's address, read once when the connection starts
     void start() {
         std::error_code pec;
+        sock.non_blocking(true, pec); // the inline send in write() must never wait; asio's own operations are fine with it
         const auto ep = sock.remote_endpoint(pec);
         if (!pec) {
             auto a = ep.address();
@@ -869,8 +870,26 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     }
 
     // ---- writing ----
+    // The answers pipelined in one read are sent one after the other; with the inline send below that would nest one level per answer. At
+    // most this many nest, then the send goes by the completion port as before.
+    static constexpr int max_inline_sends = 4;
+    int inline_sends = 0;
+
     void write(std::string data, std::function<void()> then) {
         wbuf = std::move(data);
+        if (!tls && inline_sends < max_inline_sends) {
+            // A plain socket and an answer that fits what the kernel takes right now (nearly always): send it here and go on. asio's async_write
+            // would try the same send, then queue the completion, and the loop would poll the reactor once more before it runs it.
+            std::error_code ec;
+            const std::size_t n = sock.write_some(asio::buffer(wbuf), ec);
+            if (!ec && n == wbuf.size()) {
+                struct nest { int& d; explicit nest(int& x) : d(x) { ++d; } ~nest() { --d; } } guard(inline_sends);
+                then();
+                return;
+            }
+            if (ec && ec != asio::error::would_block && ec != asio::error::try_again && ec != asio::error::interrupted) return close();
+            if (!ec) wbuf.erase(0, n); // part went out: the rest goes the usual way
+        }
         arm(srv.write_to.load());
         io_write(wbuf, [self = shared_from_this(), then = std::move(then)](std::error_code ec, std::size_t) {
             if (self->closed) return;
