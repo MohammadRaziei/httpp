@@ -1,6 +1,5 @@
 #include <httpp.h>
 
-#include <iostream>
 
 int main() {
     httpp::path("notes.txt").write_text("remember the milk\n"); // a small file to send
@@ -9,5 +8,5 @@ int main() {
                               .field("title", "shopping")
                               .file("doc", httpp::path("notes.txt"))
                               .run();
-    std::cout << res.status << "\n" << res.body << "\n";
+    httpp::print(res.status, "\n", res.body);
 }

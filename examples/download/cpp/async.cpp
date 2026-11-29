@@ -1,7 +1,6 @@
 #include <httpp.h>
 
 #include <future>
-#include <iostream>
 
 int main() {
     std::future<httpp::download_result> pending =
@@ -9,5 +8,5 @@ int main() {
 
     // ... other work runs here while the file comes in ...
 
-    std::cout << pending.get().status << "\n";
+    httpp::print(pending.get().status);
 }

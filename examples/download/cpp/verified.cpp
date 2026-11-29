@@ -11,5 +11,5 @@ int main() {
         std::cerr << "download failed: " << result.error << "\n";
         return 1;
     }
-    std::cout << result.sha256 << "\n";  // the digest the file was checked against
+    httpp::print(result.sha256);  // the digest the file was checked against
 }

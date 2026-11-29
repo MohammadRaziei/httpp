@@ -1,6 +1,5 @@
 #include <httpp.h>
 
-#include <iostream>
 
 int main() {
     httpp::response res = httpp::request("http://127.0.0.1:8000/inspect?page=2")
@@ -9,5 +8,5 @@ int main() {
                               .content_type("application/json")
                               .data("{\"a\": 1}")
                               .run();
-    std::cout << res.status << "\n" << res.body << "\n";
+    httpp::print(res.status, "\n", res.body);
 }

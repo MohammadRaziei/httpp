@@ -1,7 +1,6 @@
 #include <httpp.h>
 
 #include <fstream>
-#include <iostream>
 #include <string>
 
 int main() {
@@ -10,7 +9,7 @@ int main() {
     httpp::response res = httpp::request("http://127.0.0.1:8000/upload")
                               .field("title", "big")
                               .file("doc", httpp::path("big.bin"))
-                              .progress([](std::uint64_t sent, std::uint64_t total) { std::cout << sent << "/" << total << "\n"; })
+                              .progress([](std::uint64_t sent, std::uint64_t total) { httpp::print(sent, "/", total); })
                               .run();
-    std::cout << res.status << "\n";
+    httpp::print(res.status);
 }

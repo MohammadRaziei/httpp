@@ -55,5 +55,6 @@
 #include "httpp/banner.hpp"
 #include "httpp/progress.hpp"
 #include "httpp/download.hpp"
+#include "httpp/str_cat.hpp"
 
 #endif /* HTTPP_H */

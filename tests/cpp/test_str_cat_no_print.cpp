@@ -2,7 +2,7 @@
 // a call to print() would be ambiguous if httpp::print were declared.
 #define HTTPP_NO_PRINT
 #include "utest/utest.h"
-#include "httpp/str_cat.hpp"
+#include "httpp.h"  // the umbrella header brings str_cat.hpp, and the macro set above still works through it
 
 #include <string>
 

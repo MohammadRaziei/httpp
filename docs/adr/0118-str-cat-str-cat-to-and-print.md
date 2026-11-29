@@ -21,7 +21,8 @@ Building a text of several parts needs either `sformat` (a printf format string;
 4. **Integers** use `std::to_chars` (already used in `src/core/server.cpp`). **Floating point does not**: `std::to_chars` for floating point is not available on the oldest macOS the library targets (10.13). The text comes from `snprintf("%.*g")` with the fewest digits, from `digits10` up to `max_digits10`, that `strtod` (`strtof`, `strtold`) reads back as the same value. It follows the C locale of the process, which httpp never changes (as `sformat` does). There are no magic numbers: every buffer size is derived from `numeric_limits` plus a named constant.
 5. **`HTTPP_NO_PRINT`:** define it before including the header and `print` is not declared. It is for a program that writes `using namespace httpp;` and also has its own `print` or uses `std::print` (C++23): with both visible, `print(some_std_string)` is ambiguous (ADL finds `std::print`). The rest of the header stays. `tests/cpp/test_str_cat_no_print.cpp` is the proof: it compiles only because the macro is defined (without it the call is ambiguous; checked by hand).
 6. **Location:** `httpp_utils`, next to `sformat`, not `httpp_core`.
-7. **Python:** no binding. `str()` and `print()` are the counterpart (an intentional exception to the dual-API rule, like logging).
+7. **The umbrella header** `httpp.h` includes `httpp/str_cat.hpp`, so the C++ examples (which include only `<httpp.h>`) use `httpp::print` instead of `std::cout` with no extra include. `HTTPP_NO_PRINT` set before `<httpp.h>` still works (`test_str_cat_no_print.cpp` includes the umbrella). One example keeps `std::cerr` (`download/cpp/verified.cpp`): `print` writes to `stdout` only.
+8. **Python:** no binding. `str()` and `print()` are the counterpart (an intentional exception to the dual-API rule, like logging).
 
 ## Rejected alternatives
 
