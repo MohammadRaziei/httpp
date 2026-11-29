@@ -69,10 +69,13 @@ jobs:
     - name: Install python dependencies
       run: pip install -r requirements-dev.txt
 
-    - name: Install coverage tools
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y lcov
+    - uses: nick-fields/retry@v3
+      with:
+        timeout_minutes: 10
+        max_attempts: 5
+        command: |
+          sudo apt-get update
+          sudo apt-get install -y --fix-missing lcov
 
     - name: Configure CMake with coverage
       run: |
