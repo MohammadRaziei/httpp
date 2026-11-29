@@ -218,7 +218,7 @@ UTEST(async_server, a_client_that_resets_in_the_middle_of_a_pipelined_burst_does
     constexpr int burst_requests = 200;
     constexpr int rounds = 20;
     constexpr int reset_linger_seconds = 0; // linger on with zero seconds makes close() send RST instead of FIN
-    constexpr std::size_t body_bytes = 4096;
+    static constexpr std::size_t body_bytes = 4096; // static: the capture-less lambda below uses it, and MSVC does not take a plain constexpr local there
     fixture f([](const http_request&) { return text(200, std::string(body_bytes, 'x')); });
     std::string burst;
     for (int i = 0; i < burst_requests; ++i) burst += "GET /r HTTP/1.1\r\nHost: t\r\n\r\n";
