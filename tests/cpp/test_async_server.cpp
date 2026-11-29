@@ -496,7 +496,7 @@ UTEST(async_server, a_known_length_stream_that_comes_up_short_drops_the_connecti
 
 // ADR-0114: the next piece of a streamed body is read while the previous one is written, and never more than one piece ahead.
 UTEST(async_server, a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish_and_no_further) {
-    constexpr std::size_t piece_size = 24u * 1024 * 1024; // more than the socket buffers of both sides: the write waits for the client
+    static constexpr std::size_t piece_size = 24u * 1024 * 1024; // more than the socket buffers of both sides: the write waits for the client
     auto calls = std::make_shared<std::atomic<int>>(0);
     fixture f([calls](const http_request&) {
         wire_response r;
@@ -525,7 +525,7 @@ UTEST(async_server, a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish
 }
 
 UTEST(async_server, many_small_pieces_arrive_in_order_and_the_connection_stays_usable) {
-    constexpr int pieces = 300;
+    static constexpr int pieces = 300;
     fixture f([](const http_request&) {
         wire_response r;
         r.status = 200;
@@ -556,7 +556,7 @@ UTEST(async_server, many_small_pieces_arrive_in_order_and_the_connection_stays_u
 }
 
 UTEST(async_server, a_client_that_leaves_while_the_next_piece_is_being_read_releases_the_generator) {
-    constexpr std::size_t piece_size = 24u * 1024 * 1024;
+    static constexpr std::size_t piece_size = 24u * 1024 * 1024;
     std::mutex mu;
     std::weak_ptr<int> weak; // the token that only this request's generator holds
     fixture f([&](const http_request&) {

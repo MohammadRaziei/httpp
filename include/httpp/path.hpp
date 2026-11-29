@@ -17,8 +17,6 @@
 
 #include "httpp/export.hpp"
 
-#include <cstddef>
-#include <cstdint>
 #include <fstream>
 #include <ios>
 #include <string>
@@ -152,33 +150,24 @@ public:
     // Move-only; the destructor closes the handle.
     class reader {
     public:
-        reader() = default;
+        HTTPP_UTILS_API reader() noexcept;
         reader(const reader&) = delete;
         reader& operator=(const reader&) = delete;
-        reader(reader&& o) noexcept : h_(o.h_), size_(o.size_) { o.h_ = -1; o.size_ = 0; }
-        reader& operator=(reader&& o) noexcept {
-            if (this != &o) {
-                close();
-                h_ = o.h_;
-                size_ = o.size_;
-                o.h_ = -1;
-                o.size_ = 0;
-            }
-            return *this;
-        }
-        ~reader() { close(); }
+        HTTPP_UTILS_API reader(reader&& other) noexcept;
+        HTTPP_UTILS_API reader& operator=(reader&& other) noexcept;
+        HTTPP_UTILS_API ~reader();
 
         // False when the path is missing, unreadable or not a regular file (a directory opens on Linux, so the type is asked of the handle).
         HTTPP_UTILS_API bool open(const path& file);
-        bool is_open() const { return h_ != -1; }
-        long long size() const { return size_; } // the bytes it had when it was opened
+        HTTPP_UTILS_API bool is_open() const;
+        HTTPP_UTILS_API long long size() const; // the bytes it had when it was opened
         // Up to `n` bytes at `offset`. The count, 0 at the end of the file, -1 on an error. A short count is not an error.
         HTTPP_UTILS_API long long read_at(long long offset, char* buf, std::size_t n) const;
         HTTPP_UTILS_API void close();
 
     private:
-        std::intptr_t h_ = -1; // a file descriptor, or a HANDLE (INVALID_HANDLE_VALUE is -1 as well)
-        long long size_ = 0;
+        long long h_;    // a file descriptor, or a HANDLE (INVALID_HANDLE_VALUE is -1 as well); -1 when closed
+        long long size_; // wide enough for a HANDLE on 32 and 64 bits, and no platform header here
     };
 
     // pathlib's open(): the stream is closed when it goes out of scope. Check it with `if (!f)`.

@@ -350,6 +350,25 @@ void path::write_text_atomic(const std::string& data) const {
 
 // ---- path::reader (ADR-0115) -----------------------------------------------------------------------------------
 
+path::reader::reader() noexcept : h_(-1), size_(0) {}
+path::reader::reader(reader&& other) noexcept : h_(other.h_), size_(other.size_) {
+    other.h_ = -1;
+    other.size_ = 0;
+}
+path::reader& path::reader::operator=(reader&& other) noexcept {
+    if (this != &other) {
+        close();
+        h_ = other.h_;
+        size_ = other.size_;
+        other.h_ = -1;
+        other.size_ = 0;
+    }
+    return *this;
+}
+path::reader::~reader() { close(); }
+bool path::reader::is_open() const { return h_ != -1; }
+long long path::reader::size() const { return size_; }
+
 #ifdef _WIN32
 // The same sharing as read_text(): a file that is being read can still be deleted or replaced. (Written without a Windows machine to run it on.)
 bool path::reader::open(const path& file) {
@@ -362,7 +381,7 @@ bool path::reader::open(const path& file) {
         CloseHandle(h);
         return false;
     }
-    h_ = reinterpret_cast<std::intptr_t>(h);
+    h_ = static_cast<long long>(reinterpret_cast<std::intptr_t>(h));
     size_ = (static_cast<long long>(info.nFileSizeHigh) << 32) | static_cast<long long>(info.nFileSizeLow);
     return true;
 }
@@ -374,13 +393,13 @@ long long path::reader::read_at(long long offset, char* buf, std::size_t n) cons
     ov.Offset = static_cast<DWORD>(static_cast<unsigned long long>(offset) & 0xFFFFFFFFu);
     ov.OffsetHigh = static_cast<DWORD>(static_cast<unsigned long long>(offset) >> 32);
     DWORD got = 0;
-    if (!ReadFile(reinterpret_cast<HANDLE>(h_), buf, want, &got, &ov)) return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
+    if (!ReadFile(reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(h_)), buf, want, &got, &ov)) return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
     return static_cast<long long>(got);
 }
 
 void path::reader::close() {
     if (h_ == -1) return;
-    CloseHandle(reinterpret_cast<HANDLE>(h_));
+    CloseHandle(reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(h_)));
     h_ = -1;
     size_ = 0;
 }
