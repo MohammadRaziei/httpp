@@ -7,34 +7,15 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
-## [0.11.0] - 2026-11-30
+## [0.10.0] - 2026-11-30
 
-### Added
-
-- C++ `httpp::str_cat(pieces...)`, `httpp::str_cat_to(out, pieces...)` and `httpp::print(pieces...)` (`httpp/str_cat.hpp`, header only, ADR-0118). The pieces are turned into text and joined with nothing between them and no format string.
-  - Accepted: strings, `char`, `bool`, integers, floating point (the shortest text that reads back as the same value, `1` for 1.0), `nullptr` and anything with an `operator<<`. Any other type, and wide characters and wide strings, do not compile.
-  - `print` adds one newline and writes the line with one `fwrite`. `#define HTTPP_NO_PRINT` before the include leaves `print` out, for a program with `using namespace httpp;` and its own `print`.
-  - There is no Python binding (`str()` and `print()` are its counterpart). `<httpp.h>` includes it, and the C++ examples and the README snippet now use `httpp::print` instead of `std::cout`.
-- C++ `httpp::path`: `parts()`, `relative_to(root)`, `match(pattern)` (pathlib's `PurePath.match`) and `glob(pattern)`, a sorted, non-recursive glob with `*` and `?` and several parts (ADR-0117). `rglob`, character classes, `copy` and permissions are left out on purpose; the ADR says why.
-- Benchmark: three new parts for the Python servers (httpp, bare uvicorn, FastAPI): `upload` (a 64 KiB POST body), `file` (a 256 KiB file from disk) and `mw` (CORS and trusted host middleware). They are in the default `BENCH_ONLY` and have charts on the Benchmarks page. A result file made before this change has no rows for them.
-
-### Changed
-
-- A served file is sent by the kernel on a plain socket: `sendfile(2)` on Linux and macOS, `TransmitFile` on Windows (ADR-0116). There is no pool thread and no copy through the process. A 256 KiB file takes about a third of the futex calls and one send instead of five; a 4 MiB file takes about 20 percent less time on one connection (measured on Linux). If `TransmitFile` refuses, the file goes by pieces. TLS and HEAD use the piece reader as before. The macOS and Windows branches are not built in the development environment; CI checks them.
-- A streamed response body (a file or a generator) is read one piece ahead while the previous piece is written, and a file is opened once instead of twice (ADR-0114). A file of several pieces is served about 15 to 22 percent faster on one connection (measured on Linux). A generator is now called one piece earlier than before, still one at a time and in order.
-- A served file is read from one open handle (ADR-0115). Its type and size are asked of the handle that is read, not of the path first, and each piece is read at its own offset with `pread` (no seek, no stream buffer). On Windows the file is opened with delete sharing, so a file that is being downloaded can still be replaced. The answers are the same. The Windows code is not built or run in the development environment.
-- The engine sends an answer on a plain socket right away, in the same turn that produced it, and queues a completion only when the kernel took just part of it. A keep-alive request costs 4 system calls instead of 6 (measured with strace). The effect on throughput is small and was not separable from noise in a 2-core VM. A pipelined burst of 500 requests is covered by a test.
-- Benchmark: the 300 filler routes are registered after the measured ones, so they no longer skew the latency of the main endpoints.
-- Documentation: the README navigation is restructured, and the client and server architecture is explained more clearly.
-
-## [0.10.0] - 2026-11-28
-
-The first release since 0.9.0 (140 commits). Highlights:
+The first release since 0.9.0 (163 commits). Highlights:
 
 - **A stopped server no longer leaks Python thread states (ADR-0112).** On free-threaded 32-bit Python this was what ran the process out of its 2 GiB of address space and hung the `cp314t-win32` and `cp315t-win32` wheel jobs. Measured on Linux over 100 serve and stop rounds: 104 thread states before, 1 after, and the address space of 3.14t stays at 1.6 GiB instead of growing to 4.6 GiB.
 - **Client uploads, retries and saving a response to a file** in C++ and Python (`field`, `file`, `body_file`, `retry`, `save_to`, `on_body`), and a much larger `httpp curl` and `httpp download`.
 - **One set of names in C++ and Python** (the `set_` prefix is gone, settings are keywords in Python, `timeout` is `double` seconds) and typed path parameters. These are breaking changes; while the major version is 0 they are listed under **Changed**.
 - **Security limits from the 0.9.0 review (ADR-0108)**: bounded forms, connections, response size and head size, a required single `Host`, and a stricter TLS client.
+- **Faster file serving (ADR-0114, ADR-0115, ADR-0116).** A served file is sent by the kernel on a plain socket (`sendfile(2)`, `TransmitFile` on Windows), a streamed body is read one piece ahead, and a keep-alive request costs 4 system calls instead of 6.
 
 ### Added
 
@@ -100,6 +81,9 @@ The first release since 0.9.0 (140 commits). Highlights:
 - **File browser: ZIP, selection, right-click menu, credit (ADR-0032).** `set_zip(true)` (Python `zip=True`; on in `httpp browse`, `--no-zip` turns it off) lets the page select files and folders (checkboxes, a rectangle dragged with the mouse, Ctrl+A) and download them as one ZIP through `GET|POST base/api/zip`: streamed, **not compressed**, Zip64, UTF-8 names, refused with `400`, `404` or `413` (`set_max_zip_entries`, default 50000) before any byte is sent. The page has its own right-click menu (open, download, copy name, path or link, select, ZIP) and ends with a small "Powered by httpp" link to the repository (`set_powered_by(false)`, `--no-powered-by` to remove it). The ZIP route is off by default in the library.
 
 - **Typed path parameters, one syntax in both languages (breaking).** A route path is parsed by one C++ parser (`include/httpp/route_pattern.hpp`) that the C++ router and the Python binding both use. A parameter is a whole segment written `{name}`, or `{name:int}` / `{name:float}` to match only a number: `/users/{id:int}` does not match `/users/new`, so the request goes on to the next route that fits (or a `404`). Python converts an `{id:int}` argument to `int` without an annotation, and refuses an annotation that disagrees with the path. C++ gains `req.path_param<int>("id")`, which converts and throws `std::invalid_argument` when the value is missing or not a number.
+- **`httpp::str_cat`, `str_cat_to` and `print` (C++, `httpp/str_cat.hpp`, ADR-0118).** The pieces are turned into text and joined with nothing between them and no format string. Strings, `char`, `bool`, integers, floating point (the shortest text that reads back as the same value, `1` for 1.0), `nullptr` and anything with an `operator<<` are accepted; any other type, and wide characters and wide strings, do not compile. `print` adds one newline and writes the line with one `fwrite`. `#define HTTPP_NO_PRINT` before the include leaves `print` out, for a program with `using namespace httpp;` and its own `print`. There is no Python binding (`str()` and `print()` are its counterpart). `<httpp.h>` includes it, and the C++ examples and the README snippet now use `httpp::print` instead of `std::cout`.
+- **`httpp::path`: `parts()`, `relative_to(root)`, `match(pattern)` and `glob(pattern)` (C++, ADR-0117).** `match` is pathlib's `PurePath.match`; `glob` is sorted and non-recursive, with `*` and `?` and several parts. `rglob`, character classes, `copy` and permissions are left out on purpose; the ADR says why.
+- **Benchmark parts `upload`, `file` and `mw` for the Python servers (httpp, bare uvicorn, FastAPI).** `upload` is a 64 KiB POST body, `file` a 256 KiB file from disk, `mw` the CORS and trusted host middleware. They are in the default `BENCH_ONLY` and have charts on the Benchmarks page. A result file made before this change has no rows for them.
 
 ### Changed
 
@@ -129,6 +113,12 @@ The first release since 0.9.0 (140 commits). Highlights:
 - **`httpp::url` is now liburlparser's `urlparser::url` (ADR-0067, breaking for C++ code).** The wrapper class is gone. `httpp::url::parse`, `valid()`, `is_http()` and the static codec functions are removed: use `httpp::parse_url`, `url_valid`, `url_is_http`, `url_port`, `url_scheme`, `url_host`, `url_username`, `url_password`, `url_path`, `url_query`, and `httpp::encode_component`, `decode_component`, `build_query` (the Python `URL` statics, same names). `host()` is `host_text()`, `scheme()` is `protocol()`. Constructing a url from a text with a bad port (`http://h:99999/`) now throws `std::invalid_argument` (`parse_url` returns an invalid url instead), and `str()` rebuilds the text. liburlparser is a shared library shipped in the wheel SDK together with `urlparser.h`. Python `URL` is unchanged.
 - **`:name` and `<name>` are gone (breaking).** C++ wrote `/users/:id` (cpp-httplib's form) and Python also accepted `<id>`; both now fail at registration with a message that says to write `{id}`. Rename them in your routes. Anything else that looks like a parameter but is not (`{id`, `a{id}`, `{}`, an unknown type, Flask's `<int:id>`) is an error too, instead of a literal that never matches. A lone `:` is still an ordinary literal segment. `httpp._params.to_cpp_pattern` is removed.
 - **`httpp server` no longer serves names that start with a dot (ADR-0032, breaking for the command).** `.env`, `.git` and the like answered 200 on every interface; they answer 404 now, and `--hidden` serves them (needed for `/.well-known/`). The library's `directory` keeps its default (dot names served, `set_show_hidden(false)` to hide them).
+- **A served file is sent by the kernel on a plain socket (ADR-0116).** `sendfile(2)` on Linux and macOS, `TransmitFile` on Windows: no pool thread and no copy through the process. A 256 KiB file takes about a third of the futex calls and one send instead of five; a 4 MiB file takes about 20 percent less time on one connection (measured on Linux). If `TransmitFile` refuses, the file goes by pieces. TLS and HEAD use the piece reader as before. The macOS and Windows branches are not built in the development environment; CI checks them.
+- **A streamed response body is read one piece ahead while the previous piece is written, and a file is opened once instead of twice (ADR-0114).** This applies to a file and to a generator. A file of several pieces is served about 15 to 22 percent faster on one connection (measured on Linux). A generator is now called one piece earlier than before, still one at a time and in order.
+- **A served file is read from one open handle (ADR-0115).** Its type and size are asked of the handle that is read, not of the path first, and each piece is read at its own offset with `pread` (no seek, no stream buffer). On Windows the file is opened with delete sharing, so a file that is being downloaded can still be replaced. The answers are the same. The Windows code is not built or run in the development environment.
+- **The engine sends an answer on a plain socket right away, in the same turn that produced it.** A completion is queued only when the kernel took just part of the answer. A keep-alive request costs 4 system calls instead of 6 (measured with strace). The effect on throughput is small and was not separable from noise in a 2-core VM. A pipelined burst of 500 requests is covered by a test.
+- **Benchmark: the 300 filler routes are registered after the measured ones**, so they no longer skew the latency of the main endpoints.
+- **Documentation: the README navigation is restructured**, and the client and server architecture is explained more clearly.
 
 ### Removed
 
@@ -636,8 +626,7 @@ First release.
 - Single umbrella header `include/httpp.h` that carries the version, and `version.py` for tagging and releases.
 - CMake and wheels workflows in CI.
 
-[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.11.0...HEAD
-[0.11.0]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...v0.11.0
+[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...HEAD
 [0.10.0]: https://github.com/MohammadRaziei/httpp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MohammadRaziei/httpp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/MohammadRaziei/httpp/compare/v0.8.0...v0.8.1
