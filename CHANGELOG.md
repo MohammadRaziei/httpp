@@ -7,18 +7,25 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-30
+
 ### Added
 
-- C++ `httpp::str_cat(pieces...)`, `httpp::str_cat_to(out, pieces...)` and `httpp::print(pieces...)` (`httpp/str_cat.hpp`, header only, ADR-0118): the pieces are turned into text and joined with nothing between them and no format string. Strings, `char`, `bool`, integers, floating point (the shortest text that reads back as the same value, `1` for 1.0), `nullptr` and anything with an `operator<<` are accepted; any other type, and wide characters and wide strings, do not compile. `print` adds one newline and writes the line with one `fwrite`. `#define HTTPP_NO_PRINT` before the include leaves `print` out, for a program with `using namespace httpp;` and its own `print`. No Python binding (`str()` and `print()` are its counterpart). `<httpp.h>` includes it, and the C++ examples and the README snippet now use `httpp::print` instead of `std::cout`.
-- Benchmark: three new parts, `upload` (a 64 KiB POST body), `file` (a 256 KiB file from disk) and `mw` (CORS and trusted host middleware), for the Python servers (httpp, bare uvicorn, FastAPI); they are in the default `BENCH_ONLY` and have charts on the Benchmarks page. A result file made before this change has no rows for them.
-- C++ `httpp::path`: `parts()`, `relative_to(root)`, `match(pattern)` (pathlib's `PurePath.match`) and `glob(pattern)`, a sorted, non-recursive glob with `*` and `?` and several parts (ADR-0117). `rglob`, character classes, `copy` and permissions are left out on purpose, and the ADR says why.
+- C++ `httpp::str_cat(pieces...)`, `httpp::str_cat_to(out, pieces...)` and `httpp::print(pieces...)` (`httpp/str_cat.hpp`, header only, ADR-0118). The pieces are turned into text and joined with nothing between them and no format string.
+  - Accepted: strings, `char`, `bool`, integers, floating point (the shortest text that reads back as the same value, `1` for 1.0), `nullptr` and anything with an `operator<<`. Any other type, and wide characters and wide strings, do not compile.
+  - `print` adds one newline and writes the line with one `fwrite`. `#define HTTPP_NO_PRINT` before the include leaves `print` out, for a program with `using namespace httpp;` and its own `print`.
+  - There is no Python binding (`str()` and `print()` are its counterpart). `<httpp.h>` includes it, and the C++ examples and the README snippet now use `httpp::print` instead of `std::cout`.
+- C++ `httpp::path`: `parts()`, `relative_to(root)`, `match(pattern)` (pathlib's `PurePath.match`) and `glob(pattern)`, a sorted, non-recursive glob with `*` and `?` and several parts (ADR-0117). `rglob`, character classes, `copy` and permissions are left out on purpose; the ADR says why.
+- Benchmark: three new parts for the Python servers (httpp, bare uvicorn, FastAPI): `upload` (a 64 KiB POST body), `file` (a 256 KiB file from disk) and `mw` (CORS and trusted host middleware). They are in the default `BENCH_ONLY` and have charts on the Benchmarks page. A result file made before this change has no rows for them.
 
 ### Changed
 
-- The engine sends an answer on a plain socket right away, in the same turn that produced it, and queues a completion only when the kernel took part of it. A keep-alive request now costs 4 system calls instead of 6 (measured with strace). The effect on throughput is small and was not separable from noise in a 2-core VM; a pipelined burst of 500 requests is covered by a test.
-- A streamed response body (a file, or a generator) is read one piece ahead while the previous piece is written, and a file is opened once instead of twice (ADR-0114). A file of several pieces is served about 15 to 22 percent faster on one connection (measured on Linux); a generator is now called one piece earlier than before, still one at a time and in order.
-- A served file is read from one open handle: its type and size are asked of the handle that is read (not of the path first), each piece is read at its own offset (`pread`; no seek and no stream buffer), and on Windows the file is opened with delete sharing so a file that is being downloaded can still be replaced (ADR-0115). The answers are the same. The Windows code is not built or run in the development environment.
-- On Linux, macOS and Windows a served file is sent by the kernel on a plain socket (`sendfile(2)`, `TransmitFile` on Windows): no pool thread and no copy through the process (ADR-0116). A 256 KiB file takes about a third of the futex calls and one send instead of five; a 4 MiB file about 20 percent less time on one connection (measured on Linux; the macOS and Windows branches are not built in the development environment and are checked by CI; if `TransmitFile` refuses, the file goes by pieces). TLS and HEAD use the piece reader as before.
+- A served file is sent by the kernel on a plain socket: `sendfile(2)` on Linux and macOS, `TransmitFile` on Windows (ADR-0116). There is no pool thread and no copy through the process. A 256 KiB file takes about a third of the futex calls and one send instead of five; a 4 MiB file takes about 20 percent less time on one connection (measured on Linux). If `TransmitFile` refuses, the file goes by pieces. TLS and HEAD use the piece reader as before. The macOS and Windows branches are not built in the development environment; CI checks them.
+- A streamed response body (a file or a generator) is read one piece ahead while the previous piece is written, and a file is opened once instead of twice (ADR-0114). A file of several pieces is served about 15 to 22 percent faster on one connection (measured on Linux). A generator is now called one piece earlier than before, still one at a time and in order.
+- A served file is read from one open handle (ADR-0115). Its type and size are asked of the handle that is read, not of the path first, and each piece is read at its own offset with `pread` (no seek, no stream buffer). On Windows the file is opened with delete sharing, so a file that is being downloaded can still be replaced. The answers are the same. The Windows code is not built or run in the development environment.
+- The engine sends an answer on a plain socket right away, in the same turn that produced it, and queues a completion only when the kernel took just part of it. A keep-alive request costs 4 system calls instead of 6 (measured with strace). The effect on throughput is small and was not separable from noise in a 2-core VM. A pipelined burst of 500 requests is covered by a test.
+- Benchmark: the 300 filler routes are registered after the measured ones, so they no longer skew the latency of the main endpoints.
+- Documentation: the README navigation is restructured, and the client and server architecture is explained more clearly.
 
 ## [0.10.0] - 2026-11-28
 
@@ -629,7 +636,8 @@ First release.
 - Single umbrella header `include/httpp.h` that carries the version, and `version.py` for tagging and releases.
 - CMake and wheels workflows in CI.
 
-[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/MohammadRaziei/httpp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MohammadRaziei/httpp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/MohammadRaziei/httpp/compare/v0.8.0...v0.8.1
