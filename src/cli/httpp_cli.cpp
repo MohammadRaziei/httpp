@@ -820,14 +820,9 @@ int cmd_curl(const curl_args& a) {
         plan.has_body = true;
     } else if (a.has_data()) {
         // curl joins every -d and --data-binary with '&' in the order they stand on the command line. data_order records that order;
-        // if it is missing (it is filled once the arguments are parsed) all -d come first, then all --data-binary.
-        std::vector<bool> order = a.data_order;
-        if (order.size() != a.data.size() + a.data_binary.size()) {
-            order.assign(a.data.size(), false);
-            order.insert(order.end(), a.data_binary.size(), true);
-        }
+        // the parse_complete_callback of the subcommand fills it, so it has one entry for each -d and --data-binary.
         std::size_t next_text = 0, next_binary = 0;
-        for (const bool binary : order) {
+        for (const bool binary : a.data_order) {
             const std::string& piece = binary ? a.data_binary[next_binary++] : a.data[next_text++];
             std::string value = piece;
             if (!piece.empty() && piece[0] == '@') { // "@file", or "@-" for standard input

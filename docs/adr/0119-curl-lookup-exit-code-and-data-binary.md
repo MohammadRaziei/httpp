@@ -17,7 +17,7 @@ The README says `httpp curl` "uses curl's exit codes", and a script may test `$?
 3. **`retry_connrefused` does not cover `resolve`.** curl's `--retry-connrefused` does not cover a failed lookup either. Before this change a failed lookup was retried by it, because it was `connection`.
 4. **`httpp curl`:** the line says "host lookup failed" and the exit code is 6.
 5. **Python:** `Response.error` is `"resolve"`; there is no new exception class, so `raise_for_status()` raises `RequestError` as it does for `connection`.
-6. **`--data-binary TEXT`:** the same as `-d`, except that `@file` and `@-` are sent exactly as they are, line breaks included. All `-d` and `--data-binary` pieces are joined with `&` **in the order they stand on the command line**, as curl does. CLI11 keeps one list per option, so the order is read back from `parse_order()` in a `parse_complete_callback`; if it is ever missing the pieces are joined with all `-d` first. `-T`, `--json` and `-F` refuse it, as they refuse `-d`.
+6. **`--data-binary TEXT`:** the same as `-d`, except that `@file` and `@-` are sent exactly as they are, line breaks included. All `-d` and `--data-binary` pieces are joined with `&` **in the order they stand on the command line**, as curl does. CLI11 keeps one list per option, so the order is read back from `parse_order()` in a `parse_complete_callback`. `-T`, `--json` and `-F` refuse it, as they refuse `-d`.
 
 ## Rejected alternatives
 
