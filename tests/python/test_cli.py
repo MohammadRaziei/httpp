@@ -864,6 +864,15 @@ def test_curl_v_names_the_proxy_without_its_login_and_sends_the_login(httpp_exe)
     assert seen[0]["authorization"] == "Basic " + base64.b64encode(b"user:secret").decode()
 
 
+def test_curl_an_unknown_host_exits_6_like_curl(httpp_exe):
+    # .invalid never resolves (RFC 6761). A computer with no DNS at all may time out first, which curl reports as 28.
+    lookup_timeout_seconds = "10"
+    r = run(httpp_exe, "curl", "-m", lookup_timeout_seconds, "http://no-such-host.invalid/")
+    assert r.returncode in (6, 28) and r.stderr.startswith("error:")
+    if r.returncode == 6:
+        assert "resolve" in r.stderr
+
+
 def test_curl_an_unusable_proxy_exits_5_and_names_it(httpp_exe):
     for bad in ("ftp://127.0.0.1:21", "https://127.0.0.1:443"):
         r = run(httpp_exe, "curl", "-x", bad, "http://example.invalid/", env=curl_env())
@@ -1234,6 +1243,24 @@ def test_curl_d_reads_a_file_and_drops_its_line_breaks_like_curl(httpp_exe, echo
     assert json.loads(mixed.stdout)["body"] == "x=1&a=1b=2"
     assert json.loads(stdin.stdout)["body"] == "from=stdin"
     assert missing.returncode == 26 and "cannot read" in missing.stderr
+
+
+def test_curl_data_binary_keeps_a_file_as_it_is_and_joins_with_d_in_command_line_order(httpp_exe, echo_app, tmp_path):
+    body = tmp_path / "body.txt"
+    body.write_bytes(b"a=1\r\nb=2\n")
+    with running(echo_app) as url:
+        binary = run(httpp_exe, "curl", f"{url}/echo", "--data-binary", f"@{body}")
+        mixed = run(httpp_exe, "curl", f"{url}/echo", "-d", "x=1", "--data-binary", f"@{body}", "-d", "y=2")
+        stdin = run(httpp_exe, "curl", f"{url}/echo", "--data-binary", "@-", input="from=stdin")  # no line break: a text-mode pipe may change it on Windows
+        plain = run(httpp_exe, "curl", f"{url}/echo", "--data-binary", "a=1")
+        missing = run(httpp_exe, "curl", f"{url}/echo", "--data-binary", f"@{tmp_path / 'nope'}")
+        clash = run(httpp_exe, "curl", f"{url}/echo", "--data-binary", "x", "-T", str(body))
+    assert json.loads(binary.stdout)["body"] == "a=1\r\nb=2\n" and json.loads(binary.stdout)["method"] == "POST"
+    assert json.loads(mixed.stdout)["body"] == "x=1&a=1\r\nb=2\n&y=2"
+    assert json.loads(stdin.stdout)["body"] == "from=stdin"
+    assert json.loads(plain.stdout)["body"] == "a=1"
+    assert missing.returncode == 26 and "cannot read" in missing.stderr
+    assert clash.returncode == 1 and "--data-binary" in clash.stderr
 
 
 def test_curl_compressed_is_accepted_and_the_streamed_answer_asks_for_identity(httpp_exe, echo_app):

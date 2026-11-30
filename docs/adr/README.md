@@ -81,6 +81,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0116](0116-a-served-file-is-sent-with-sendfile-where-the-socket-is-plain.md) | A served file is sent by the kernel where the socket is plain (sendfile on Linux and macOS, TransmitFile on Windows; no TLS) |
 | [0117](0117-path-gets-parts-relative-to-match-and-a-small-glob.md) | `path` gets `parts`, `relative_to`, `match` and a small, non-recursive `glob` |
 | [0118](0118-str-cat-str-cat-to-and-print.md) | `str_cat`, `str_cat_to` and `print` join pieces into text with no format string; `HTTPP_NO_PRINT` leaves `print` out | implemented |
+| [0119](0119-curl-lookup-exit-code-and-data-binary.md) | `httpp curl` exits 6 for a failed lookup (`error_kind::resolve`) and gets `--data-binary` | implemented |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -91,7 +92,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0119** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0120** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

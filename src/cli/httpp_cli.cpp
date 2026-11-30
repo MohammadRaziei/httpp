@@ -288,13 +288,16 @@ struct curl_args {
     std::vector<std::string> outputs; // every -o; the n-th goes with the n-th URL
     std::string method, user, user_agent, referer, write_out, upload_file, dump_header;
     std::vector<std::string> headers;
-    std::vector<std::string> data; // every -d; joined with '&' like curl; "@file" reads a file
+    std::vector<std::string> data; // every -d; joined with '&' like curl; "@file" reads a file without its line breaks
+    std::vector<std::string> data_binary; // every --data-binary: as -d, but a "@file" is sent exactly as it is
+    std::vector<bool> data_order;         // for each -d (false) and --data-binary (true) in command-line order, so the pieces are joined in that order
     std::string proxy, noproxy;   // -x, --noproxy
     std::string cacert, output_dir; // --cacert, --output-dir
     std::vector<std::string> json;  // every --json; joined without a separator
     std::vector<std::string> form;        // every -F: name=value, name=@file[;type=T][;filename=F], name=<file
     std::vector<std::string> form_string; // every --form-string: name=value, the value is never read as a file
     bool progress_bar = false;    // -#: a progress bar on stderr while a file is sent
+    bool has_data() const { return !data.empty() || !data_binary.empty(); }
     bool has_user = false;
     bool has_proxy = false;       // -x was given (an empty value means no proxy at all)
     bool has_noproxy = false;     // --noproxy was given (an empty value excludes nothing)
@@ -344,6 +347,7 @@ const char* error_label(httpp::error_kind kind) {
         case httpp::error_kind::invalid_url: return "invalid URL";
         case httpp::error_kind::unsupported_method: return "unsupported method";
         case httpp::error_kind::connection: return "connection failed";
+        case httpp::error_kind::resolve: return "host lookup failed";
         case httpp::error_kind::timeout: return "timed out";
         case httpp::error_kind::tls: return "TLS failed";
         case httpp::error_kind::too_many_redirects: return "too many redirects";
@@ -357,7 +361,8 @@ const char* error_label(httpp::error_kind kind) {
 int curl_exit_code(httpp::error_kind kind) {
     switch (kind) {
         case httpp::error_kind::invalid_url: return 3;          // CURLE_URL_MALFORMAT
-        case httpp::error_kind::connection: return 7;           // CURLE_COULDNT_CONNECT (a failed lookup lands here too)
+        case httpp::error_kind::resolve: return 6;              // CURLE_COULDNT_RESOLVE_HOST
+        case httpp::error_kind::connection: return 7;           // CURLE_COULDNT_CONNECT
         case httpp::error_kind::timeout: return 28;             // CURLE_OPERATION_TIMEDOUT
         case httpp::error_kind::tls: return 35;                 // CURLE_SSL_CONNECT_ERROR
         case httpp::error_kind::too_many_redirects: return 47;  // CURLE_TOO_MANY_REDIRECTS
@@ -724,16 +729,16 @@ int cmd_curl(const curl_args& a) {
         plan.user_password = a.user.substr(colon + 1);
     }
 
-    if (!a.upload_file.empty() && !a.data.empty()) {
-        curl_error(a, "-T and -d cannot be used together");
+    if (!a.upload_file.empty() && a.has_data()) {
+        curl_error(a, "-T cannot be used with -d or --data-binary");
         return 1;
     }
-    if (!a.json.empty() && (!a.upload_file.empty() || !a.data.empty())) {
-        curl_error(a, "--json cannot be used with -d or -T");
+    if (!a.json.empty() && (!a.upload_file.empty() || a.has_data())) {
+        curl_error(a, "--json cannot be used with -d, --data-binary or -T");
         return 1;
     }
-    if ((!a.form.empty() || !a.form_string.empty()) && (!a.upload_file.empty() || !a.data.empty() || !a.json.empty())) {
-        curl_error(a, "-F cannot be used with -d, --json or -T");
+    if ((!a.form.empty() || !a.form_string.empty()) && (!a.upload_file.empty() || a.has_data() || !a.json.empty())) {
+        curl_error(a, "-F cannot be used with -d, --data-binary, --json or -T");
         return 1;
     }
     if (!a.cacert.empty() && !a.insecure && !httpp::path(a.cacert).is_file()) {
@@ -813,15 +818,25 @@ int cmd_curl(const curl_args& a) {
             return curl_exit_read_error;
         }
         plan.has_body = true;
-    } else if (!a.data.empty()) {
-        for (const std::string& piece : a.data) {
+    } else if (a.has_data()) {
+        // curl joins every -d and --data-binary with '&' in the order they stand on the command line. data_order records that order;
+        // if it is missing (it is filled once the arguments are parsed) all -d come first, then all --data-binary.
+        std::vector<bool> order = a.data_order;
+        if (order.size() != a.data.size() + a.data_binary.size()) {
+            order.assign(a.data.size(), false);
+            order.insert(order.end(), a.data_binary.size(), true);
+        }
+        std::size_t next_text = 0, next_binary = 0;
+        for (const bool binary : order) {
+            const std::string& piece = binary ? a.data_binary[next_binary++] : a.data[next_text++];
             std::string value = piece;
-            if (!piece.empty() && piece[0] == '@') { // -d @file: the file, without its line breaks (as curl does for -d)
+            if (!piece.empty() && piece[0] == '@') { // "@file", or "@-" for standard input
                 if (!read_whole(piece.substr(1), value)) {
                     curl_error(a, "cannot read '" + piece.substr(1) + "'");
                     return curl_exit_read_error;
                 }
-                value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '\r' || c == '\n'; }), value.end());
+                // -d drops the line breaks of a file (as curl does); --data-binary sends it exactly as it is
+                if (!binary) value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '\r' || c == '\n'; }), value.end());
             }
             plan.body += (plan.body.empty() ? "" : "&") + value;
         }
@@ -1040,13 +1055,22 @@ int main(int argc, char** argv) {
 
     // curl
     curl_args ca;
-    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -d -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
+    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
     // Not ->required(): a missing URL is reported below the way curl does (exit code 2), not as a CLI11 usage error.
     c_curl->add_option("url", ca.urls, "URL (several are fetched in turn; a failure does not stop the rest, the first one sets the exit code)");
     c_curl->set_version_flag("--version,-V", std::string("httpp curl ") + k_version + " compatible with curl " + k_curl_compat_version);
     c_curl->add_option("--request,-X", ca.method, "HTTP method (default: GET, or POST if -d is given, PUT with -T, HEAD with -I)");
     c_curl->add_option("--header,-H", ca.headers, "Extra header 'Name: value' (repeatable)")->type_name("HEADER")->allow_extra_args(false);
-    c_curl->add_option("--data,-d", ca.data, "Request body (repeatable: joined with '&'; '@file' reads a file without its line breaks, '@-' stdin)")->allow_extra_args(false);
+    auto* o_data = c_curl->add_option("--data,-d", ca.data, "Request body (repeatable: joined with '&'; '@file' reads a file without its line breaks, '@-' stdin)")->allow_extra_args(false);
+    auto* o_data_binary = c_curl->add_option("--data-binary", ca.data_binary, "Like -d, but '@file' and '@-' are sent exactly as they are, line breaks included")->allow_extra_args(false);
+    // -d and --data-binary are joined in the order they were given; CLI11 keeps one list per option, so the order is read back from the parse order
+    c_curl->parse_complete_callback([&ca, c_curl, o_data, o_data_binary] {
+        ca.data_order.clear();
+        for (const CLI::Option* option : c_curl->parse_order()) {
+            if (option == o_data) ca.data_order.push_back(false);
+            else if (option == o_data_binary) ca.data_order.push_back(true);
+        }
+    });
     c_curl->add_option("--output,-o", ca.outputs, "Write the response body to this file instead of stdout (repeatable: the n-th file goes with the n-th URL)")->allow_extra_args(false);
     c_curl->add_flag("--remote-name,-O", ca.remote_name, "Write the body to a file named after the end of the URL path (for URLs without -o)");
     c_curl->add_flag("--silent,-s", ca.silent, "Hide the error line and the retry warnings");

@@ -25,6 +25,7 @@ enum class error_kind {
     invalid_url,
     unsupported_method,
     connection,         // could not connect, or the connection dropped
+    resolve,            // the host name could not be looked up (ADR-0119); a refused or dropped connection stays `connection`
     timeout,
     tls,                // handshake or certificate verification failed
     too_many_redirects,
@@ -104,6 +105,7 @@ struct response {
             case error_kind::invalid_url: return "invalid_url";
             case error_kind::unsupported_method: return "unsupported_method";
             case error_kind::connection: return "connection";
+            case error_kind::resolve: return "resolve";
             case error_kind::timeout: return "timeout";
             case error_kind::tls: return "tls";
             case error_kind::too_many_redirects: return "too_many_redirects";

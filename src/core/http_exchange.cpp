@@ -394,6 +394,7 @@ bool transient_status(int status) {
 }
 
 bool worth_another_try(const request_spec& spec, const response& r) {
+    // retry_connrefused covers a refused or dropped connection only. A failed host lookup (error_kind::resolve) is not retried, as in curl (ADR-0119).
     if (r.failed()) return r.error == error_kind::timeout || (spec.retry_connrefused && r.error == error_kind::connection);
     return transient_status(r.status);
 }

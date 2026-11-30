@@ -218,7 +218,7 @@ struct async_http::impl {
                  auth = job.proxy_authorization, socks, remote_dns = job.proxy_type == proxy_kind::socks5h,
                  user = job.proxy_user, pass = job.proxy_password](std::error_code ec, tcp::resolver::results_type eps) {
                     if (self->closed) return;
-                    if (ec) return self->fail(error_kind::connection, "cannot resolve host: " + ec.message());
+                    if (ec) return self->fail(error_kind::resolve, "cannot resolve host: " + ec.message());
                     self->arm();
                     asio::async_connect(self->sock, eps,
                         [self, job_host, job_port, via_proxy, tunnel, auth, socks, remote_dns, user, pass](std::error_code ec2, const tcp::endpoint&) {
@@ -289,7 +289,7 @@ struct async_http::impl {
             arm();
             resolver.async_resolve(host, std::to_string(port), [self = shared_from_this(), port](std::error_code ec, tcp::resolver::results_type eps) {
                 if (self->closed) return;
-                if (ec || eps.begin() == eps.end()) return self->fail(error_kind::connection, "cannot resolve host: " + ec.message());
+                if (ec || eps.begin() == eps.end()) return self->fail(error_kind::resolve, "cannot resolve host: " + ec.message());
                 self->socks_send_connect(eps.begin()->endpoint().address(), std::string(), port);
             });
         }

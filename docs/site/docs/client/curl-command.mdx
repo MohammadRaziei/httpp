@@ -22,9 +22,10 @@ httpp curl http://127.0.0.1:8000/health -sS -f -m 5 --retry 3
     ["`-X`, `--request METHOD`", "The method. Without it: `GET`, or `POST` when there is a body, `PUT` with `-T`, `HEAD` with `-I`."],
     ["`-H`, `--header \"Name: value\"`", "An extra header. Repeat it for more."],
     ["`-d`, `--data TEXT`", "The body. Repeat it and the pieces are joined with `&`. `-d @file` reads a file (`@-` reads standard input) and drops its line breaks, as curl does."],
-    ["`--json DATA`", "Send DATA as the body with `Content-Type` and `Accept` set to `application/json` (a `-H` with the same name wins). `--json @file` reads a file as it is, line breaks included. Repeat it and the pieces are joined with no separator. It cannot be combined with `-d` or `-T`."],
-    ["`-T`, `--upload-file FILE`", "Send a file with `PUT`, read while it is sent, so a big file costs no memory (`-` is standard input, read whole first). A URL that ends with `/` gets the file name added. It cannot be combined with `-d`, `--json` or `-F`."],
-    ["`-F`, `--form NAME=CONTENT`", "Send a `multipart/form-data` body. `name=value` is a text field, `name=@file` uploads a file (`;type=TYPE` and `;filename=NAME` may follow the path), `name=<file` sends the text of a file. Repeat it for more parts. The file is read while it is sent. It cannot be combined with `-d`, `--json` or `-T`."],
+    ["`--data-binary TEXT`", "Like `-d`, but `@file` (and `@-` for standard input) is sent exactly as it is, line breaks included. It is joined with the `-d` pieces by `&`, in the order they stand on the command line."],
+    ["`--json DATA`", "Send DATA as the body with `Content-Type` and `Accept` set to `application/json` (a `-H` with the same name wins). `--json @file` reads a file as it is, line breaks included. Repeat it and the pieces are joined with no separator. It cannot be combined with `-d`, `--data-binary` or `-T`."],
+    ["`-T`, `--upload-file FILE`", "Send a file with `PUT`, read while it is sent, so a big file costs no memory (`-` is standard input, read whole first). A URL that ends with `/` gets the file name added. It cannot be combined with `-d`, `--data-binary`, `--json` or `-F`."],
+    ["`-F`, `--form NAME=CONTENT`", "Send a `multipart/form-data` body. `name=value` is a text field, `name=@file` uploads a file (`;type=TYPE` and `;filename=NAME` may follow the path), `name=<file` sends the text of a file. Repeat it for more parts. The file is read while it is sent. It cannot be combined with `-d`, `--data-binary`, `--json` or `-T`."],
     ["`--form-string NAME=VALUE`", "Like `-F name=value`, but a value that starts with `@` or `<` is text, not a file."],
     ["`-#`, `--progress-bar`", "With `-F` or `-T`: a progress bar on stderr while the file is sent."],
     ["`-x`, `--proxy URL`", "Use this proxy: `[http://][user:password@]host[:port]`, `socks5://...` or `socks5h://...`. `-x \"\"` and `-x direct://` (any case) mean no proxy at all, whatever the environment says. Nothing may follow the scheme (`direct://host` is an error), a bare `direct` or `off` is a host as in curl, and `http_proxy=direct://` in the environment is an error. curl itself does not know `direct://`."],
@@ -85,10 +86,11 @@ The file flags work the same way: `-o`, `-O`, `-J`, `--output-dir`, `--create-di
   rows={[
     ["0", "An answer arrived (and with `-f` its status is below 400)."],
     ["3", "The URL is not valid."],
-    ["7", "The connection failed. A failed lookup is reported here too."],
+    ["6", "The host name could not be looked up. (A failed lookup of a proxy's own host name is reported here too; curl uses 5 for that.)"],
+    ["7", "The connection failed (refused, reset or dropped)."],
     ["22", "`-f` and a status of 400 or more."],
     ["23", "A file could not be written, or `-O` found no file name."],
-    ["26", "A file for `-d`, `-T` or `-F` could not be read."],
+    ["26", "A file for `-d`, `--data-binary`, `-T` or `-F` could not be read."],
     ["28", "Timeout."],
     ["35", "TLS failed."],
     ["47", "Too many redirects."],
@@ -99,7 +101,7 @@ The file flags work the same way: `-o`, `-O`, `-J`, `--output-dir`, `--create-di
 
 ## Where it differs from curl
 
-- It is a subset. Missing: `-G`, `-b` cookies, `--data-binary`, `-C` resume, `-r` ranges, `--http2`, `-4` and `-6`, and curl configuration files. `httpp.Request` and `httpp::request` can do several of these (cookies, for one); the command does not expose them yet.
+- It is a subset. Missing: `-G`, `-b` cookies, `-C` resume, `-r` ranges, `--http2`, `-4` and `-6`, and curl configuration files. `httpp.Request` and `httpp::request` can do several of these (cookies, for one); the command does not expose them yet.
 - `httpp curl` with no URL prints a hint (`try 'httpp curl --help'`, and `no URL specified` when other options were given) and exits with 2, as curl does.
 - Without `-x`, the proxy comes from the environment as in curl: `http_proxy` for `http://` URLs (lowercase only), `https_proxy` or `HTTPS_PROXY` for `https://`, and `all_proxy` or `ALL_PROXY` for both, minus the hosts in `no_proxy`. `-v` prints `* Uses proxy ...` so you can see it. An unusable proxy exits with 5.
 - A URL without `://` is read as `http://`, as curl does (`httpp curl localhost:8080/x`). A URL with a space or a control character is rejected with exit code 3 and nothing is sent.

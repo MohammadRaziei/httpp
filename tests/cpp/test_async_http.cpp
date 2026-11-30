@@ -200,7 +200,9 @@ UTEST(async_http, unknown_host) {
     auto f = run(eng, std::move(j));
     ASSERT_TRUE(ready(f, 20));
     auto r = f.get();
-    ASSERT_TRUE(r.error == httpp::error_kind::connection || r.error == httpp::error_kind::timeout);
+    // A failed lookup is its own kind (ADR-0119). A computer with no DNS at all may time out before it hears "no".
+    ASSERT_TRUE(r.error == httpp::error_kind::resolve || r.error == httpp::error_kind::timeout);
+    if (r.error == httpp::error_kind::resolve) ASSERT_STREQ("resolve", r.error_name());
 }
 
 UTEST(async_http, times_out_on_a_silent_server) {

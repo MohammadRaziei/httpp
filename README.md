@@ -67,7 +67,7 @@ installed system-wide (no `apt`, `brew` or `choco`).
   exceptions, sessions, an `AsyncClient`, timeouts, redirects, TLS verification.
 - **Downloads** that can resume, with a tqdm-style progress bar (drawn on stderr, so piped output
   stays clean). The features above exist in both C++ and Python, with similar APIs.
-- **A modern `curl`**: `httpp curl URL...` covers the everyday flags (`-X -H -d -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry`, several URLs) and uses curl's exit codes ([guide](docs/site/docs/client/curl-command.mdx)); in C++ the same job is `httpp::request`, in Python `httpp.Request`.
+- **A modern `curl`**: `httpp curl URL...` covers the everyday flags (`-X -H -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry`, several URLs) and uses curl's exit codes ([guide](docs/site/docs/client/curl-command.mdx)); in C++ the same job is `httpp::request`, in Python `httpp.Request`.
 - **No system dependencies.** Nothing to install system-wide; the only build-time download is the
   header-only Asio (about 3 MB, pinned by hash), which can be supplied locally instead.
 
@@ -161,6 +161,35 @@ Error behavior:
   `@app.exception_handler(...)` and `@app.error_handler(...)` let you shape these answers (see
   [Hooks and error handling](#hooks-and-error-handling)).
 - A response header whose name or value contains a line break is refused (a 500), never sent.
+
+### Typed parameters and models
+
+A handler can declare its arguments the way FastAPI's do, and httpp works out where each one comes from. The same plan feeds the OpenAPI document, so what the document says is what the server does:
+
+- a name that is in the path is a path parameter;
+- any other argument whose hint is a scalar (`int`, `str`, `Optional[int]`, `Literal`, `Enum`, ...) or a list, set or tuple of scalars is a query parameter;
+- anything else (a model, a dataclass, a `dict`, a list of models) is the JSON request body;
+- `request` is the request itself.
+
+`Query()`, `Path()`, `Header()`, `Cookie()` and `Body()` (as a default or inside `Annotated`) override the guess and add constraints and documentation; `Depends()` runs another function first and passes its result. Input that fails its checks answers **422** with a `{"detail": [...]}` body, as FastAPI does.
+
+```python
+from httpp import Server
+from httpp.models import BaseModel, Field
+
+app = Server()
+
+class Item(BaseModel):
+    name: str = Field(min_length=1)
+    price: float = Field(gt=0)
+    tags: list[str] = []
+
+@app.post("/items", response_model=Item)
+def create(item: Item):
+    return item
+```
+
+`httpp.models` is a small Pydantic-v2-shaped model layer, so this code runs without Pydantic installed. It has `BaseModel`, `Field`, `ConfigDict`, `field_validator`, `model_validator`, `model_dump`, `model_dump_json`, `model_validate`, `model_validate_json`, `model_copy` and `model_json_schema`. Field types and constraints, defaults and `default_factory`, aliases, nested models, `Optional`, `Union`, `Literal`, `Enum`, containers and dataclasses are supported, and so are before and after validators and `model_config` (`extra`, `populate_by_name`, `from_attributes`, `str_strip_whitespace`). A real Pydantic model also works wherever a model is accepted, and `tests/python/test_models_vs_pydantic.py` runs the same models against both. Not supported: `validate_assignment`, computed fields, private attributes, custom serializers, strict mode and generic models. Request bodies are always JSON here (forms and files are read with `Form()` and `File()`, see [Forms and uploads](#forms-and-uploads)).
 
 ### `def` or `async def`
 
@@ -412,8 +441,10 @@ stable ABI yet (it arrives with 3.15 as `abi3t`; we will move to it once Cython 
 scikit-build-core support it). The extension declares itself free-threading compatible, so importing
 httpp keeps the GIL off. On such an interpreter plain `def` handlers on the server's pool threads
 are meant to run in parallel, in one process. What is verified so far: the whole Python test suite
-and a mixed sync/async/client stress test pass on 3.14t with the GIL off, on a single-core machine;
-speed-up on several cores is not measured yet, and the classifier says "Unstable" until it is.
+and a mixed sync/async/client stress test pass on 3.14t with the GIL off, on a single-core machine.
+Speed-up on several cores is measured once: on an Intel Core i7-13620H (the server on 8 logical CPUs, the load on the other 8, three rounds), a
+CPU-bound `def` handler served about 71k requests per second on 3.14t and about 24k on 3.14 with the GIL, from one I/O thread (the work runs on the pool
+threads). That is one machine and three rounds; the [Benchmarks](docs/site/docs/benchmarks.mdx) page has the rest. The classifier still says "Unstable".
 Your own handler code must be thread-safe: shared dicts, counters and globals now really are
 touched by several threads at once.
 
@@ -680,7 +711,7 @@ httpp is **alpha**: the API can still change between minor versions. Current lim
   author works on Linux, so a problem that shows only on the other two is likely to be found there first.
 - cpp-httplib is no longer used: the server, the client (blocking and async) and downloads all run on our own
   engines (Asio + llhttp + mbedTLS).
-- `httpp curl` is a subset of curl (no `-G`, `-b`, `--data-binary`, `-C`, `-r`, `--http2`); there is no libcurl-style C API.
+- `httpp curl` is a subset of curl (no `-G`, `-b`, `-C`, `-r`, `--http2`); there is no libcurl-style C API.
 - `--workers` is Linux only.
 
 Issues and pull requests are welcome.

@@ -7,6 +7,16 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- **`httpp curl --data-binary` (ADR-0119).** Like `-d`, but `@file` and `@-` are sent exactly as they are, line breaks included. All `-d` and `--data-binary` pieces are joined with `&` in the order they stand on the command line, as curl does. `-T`, `--json` and `-F` refuse it, as they refuse `-d`.
+- **README: a section on typed parameters and `httpp.models`.** The Pydantic-v2-shaped model layer (`BaseModel`, `Field`, validators, `model_dump` and `model_validate`) was in the package but not in the README.
+
+### Changed
+
+- **A failed host lookup is its own error: `error_kind::resolve`, `"resolve"` in Python (ADR-0119).** It used to be `connection`, so `httpp curl` exited 7 where curl exits 6. The command now exits 6 and says "host lookup failed". Code that tests for `connection` after an unknown host must also accept `resolve`; the numbers of the kinds after `connection` move by one. `retry_connrefused` does not retry a failed lookup (it did before, because it was `connection`), as curl's `--retry-connrefused` does not. A failed lookup of a proxy's own host name is `resolve` too, where curl exits 5.
+- **README: the free-threaded section now has a measured number** (a CPU-bound `def` handler, about 71k requests per second on 3.14t against about 24k on 3.14 with the GIL, one machine, three rounds). The classifier still says "Unstable".
+
 ## [0.10.0] - 2026-11-30
 
 The first release since 0.9.0 (163 commits). Highlights:

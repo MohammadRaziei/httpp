@@ -158,7 +158,7 @@ cdef class Response:
 
     @property
     def error(self):
-        """None, or why no HTTP response arrived: 'connection', 'timeout', 'tls', 'too_many_redirects',
+        """None, or why no HTTP response arrived: 'connection', 'resolve', 'timeout', 'tls', 'too_many_redirects',
         'too_large', 'invalid_url', 'unsupported_method', 'canceled' or 'other'."""
         return self._error
 

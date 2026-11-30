@@ -48,6 +48,17 @@ def echo_app():
     return app
 
 
+def test_an_unknown_host_is_a_resolve_error_not_a_connection_error():
+    # .invalid never resolves (RFC 6761). A computer with no DNS at all may time out before it hears "no".
+    lookup_timeout_seconds = 10
+    r = httpp.Request("http://no-such-host.invalid/", timeout=lookup_timeout_seconds, method="GET").run()
+    assert r.status == 0 and r.failed and r.error in ("resolve", "timeout")
+    if r.error == "resolve":
+        assert "resolve" in r.error_message
+        with pytest.raises(httpp.RequestError):
+            r.raise_for_status()
+
+
 def test_a_refused_connection_has_an_error_and_raise_for_status_explains_it():
     r = httpp.Request("http://127.0.0.1:1/", timeout=3, method="GET").run()
     assert r.status == 0 and r.failed and r.error == "connection" and not r.ok
