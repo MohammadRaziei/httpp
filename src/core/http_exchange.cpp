@@ -247,6 +247,40 @@ bool session_settings::make_spec_for_url(const std::string& full_url, const std:
 
 // --- one hop, and the redirect loop ---
 
+namespace {
+
+cookie_scope scope_of(const request_spec& s) {
+    return cookie_scope{s.host, s.target.substr(0, s.target.find('?')), s.scheme == "https"};
+}
+
+// The `Cookie` header of this hop from the jar (ADR-0120). It follows the pairs the caller gave, and a jar cookie whose name the caller gave
+// is not sent a second time. It is worked out for every hop, so a redirect to another host gets that host's cookies and none of this one's.
+void add_jar_cookies(header_list& headers, const request_spec& s) {
+    if (!s.jar) return;
+    const std::string from_jar = s.jar->cookie_header(scope_of(s));
+    if (from_jar.empty()) return;
+    const auto given = std::find_if(headers.begin(), headers.end(), [](const auto& h) { return iequals(h.first, "Cookie"); });
+    if (given == headers.end()) {
+        headers.emplace_back("Cookie", from_jar);
+        return;
+    }
+    const auto taken = cookie::parse_cookie_header(given->second);
+    for (const auto& [name, value] : cookie::parse_cookie_header(from_jar)) {
+        const bool repeated = std::any_of(taken.begin(), taken.end(), [&](const auto& t) { return t.first == name; });
+        if (!repeated) given->second += "; " + name + "=" + value;
+    }
+}
+
+// Every `Set-Cookie` of an answer goes to the jar, redirects included: a login that answers 302 sets its cookie on that answer.
+void keep_set_cookies(const request_spec& s, const response& r) {
+    if (!s.jar) return;
+    const cookie_scope from = scope_of(s);
+    for (const auto& [name, value] : r.headers)
+        if (iequals(name, "set-cookie")) s.jar->store(from, value);
+}
+
+} // namespace
+
 async_job make_job(const request_spec& s) {
     async_job j;
     j.host = s.host;
@@ -255,6 +289,7 @@ async_job make_job(const request_spec& s) {
     j.method = s.method;
     j.target = s.target;
     j.headers = s.headers;
+    add_jar_cookies(j.headers, s);
     if (!has_header(s.headers, "Accept")) j.headers.emplace_back("Accept", "*/*");
     if (!has_header(s.headers, "User-Agent")) j.headers.emplace_back("User-Agent", "httpp");
     if (s.auto_compression && !has_header(s.headers, "Accept-Encoding")) j.headers.emplace_back("Accept-Encoding", default_accept_encoding);
@@ -353,6 +388,7 @@ void run_hops(std::shared_ptr<request_spec> spec, std::function<void(response)> 
     if (spec->max_time > 0 && spec->deadline == std::chrono::steady_clock::time_point{}) // the first hop starts the clock; a redirect inherits it
         spec->deadline = std::chrono::steady_clock::now() + seconds_to_ms(spec->max_time);
     engine_for(*spec).submit(make_job(*spec), [spec, done = std::move(done)](response r) mutable {
+        keep_set_cookies(*spec, r);
         if (!spec->follow || !is_redirect(r.status)) return done(std::move(r));
         request_spec next;
         if (!resolve_location(*spec, location_of(r), next)) return done(std::move(r)); // nothing usable: the 3xx is the answer

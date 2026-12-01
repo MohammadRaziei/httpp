@@ -288,6 +288,8 @@ struct curl_args {
     std::vector<std::string> outputs; // every -o; the n-th goes with the n-th URL
     std::string method, user, user_agent, referer, write_out, upload_file, dump_header;
     std::vector<std::string> headers;
+    std::vector<std::string> cookies; // every -b: "name=value; ..." to send, or (no '=') a Netscape cookie file to load
+    std::string cookie_jar;           // -c: write the cookies to this file when the transfer ends ('-' is stdout)
     std::vector<std::string> data; // every -d; joined with '&' like curl; "@file" reads a file without its line breaks
     std::vector<std::string> data_binary; // every --data-binary: as -d, but a "@file" is sent exactly as it is
     std::vector<bool> data_order;         // for each -d (false) and --data-binary (true) in command-line order, so the pieces are joined in that order
@@ -337,6 +339,8 @@ struct curl_plan {
     std::string upload_path;                   // -T FILE: the body is this file, read while it is sent (not "-")
     std::vector<form_item> form_parts;        // -F and --form-string, in the order given
     std::string user_name, user_password;
+    std::vector<std::pair<std::string, std::string>> cookie_pairs; // -b "name=value; ...": sent as given
+    std::shared_ptr<httpp::cookie_jar> jar; // -b FILE or -c: the cookies of the whole run, shared by every transfer and redirect (ADR-0120)
     std::ofstream dump_file; // -D FILE
     bool dump_to_stdout = false;
 };
@@ -516,6 +520,8 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
         if (proxy) req.proxy(*proxy);
         if (!chosen.empty()) req.method(chosen);
         for (const auto& [name, value] : plan.sent) req.header(name, value);
+        for (const auto& [name, value] : plan.cookie_pairs) req.cookie(name, value);
+        if (plan.jar) req.cookie_jar(plan.jar);
         if (!plan.upload_path.empty()) {
             // -T FILE is read while it is sent. curl sends no type of its own for -T; this command always sent the urlencoded
             // default (the body was passed to data()), and keeps doing so.
@@ -719,6 +725,35 @@ int cmd_curl(const curl_args& a) {
     add_unless_given("User-Agent", a.user_agent.empty() ? std::string("curl/") + k_curl_compat_version : a.user_agent);
     add_unless_given("Referer", a.referer);
 
+    // -b: a text with an '=' is cookies to send as they are, any other text is a cookie file to load (curl tells them apart the same way).
+    // -b FILE and -c turn the cookie engine on: what the server sets is kept and sent on, redirects included.
+    for (const std::string& text : a.cookies) {
+        if (text.find('=') != std::string::npos) {
+            for (std::size_t start = 0; start <= text.size();) {
+                const std::size_t semi = std::min(text.find(';', start), text.size());
+                const std::string pair = trim_ws(text.substr(start, semi - start));
+                start = semi + 1;
+                const std::size_t eq = pair.find('=');
+                if (eq == std::string::npos) continue;
+                std::string name = trim_ws(pair.substr(0, eq)), value = trim_ws(pair.substr(eq + 1));
+                try {
+                    httpp::cookie check(name, value); // refuses what could not be sent as a Cookie pair
+                } catch (const std::invalid_argument&) {
+                    curl_error(a, "malformed cookie (expected 'name=value'): '" + pair + "'");
+                    return 1;
+                }
+                plan.cookie_pairs.emplace_back(std::move(name), std::move(value));
+            }
+        } else if (!text.empty()) {
+            if (!plan.jar) plan.jar = std::make_shared<httpp::cookie_jar>();
+            try {
+                httpp::netscape::load(*plan.jar, httpp::path(text));
+            } catch (const std::runtime_error&) { // curl: a file that is not there is no error, there are just no cookies
+            }
+        }
+    }
+    if (!a.cookie_jar.empty() && !plan.jar) plan.jar = std::make_shared<httpp::cookie_jar>();
+
     if (a.has_user) {
         std::size_t colon = a.user.find(':'); // only the first colon splits: a password may contain more
         if (colon == std::string::npos) {
@@ -865,6 +900,14 @@ int cmd_curl(const curl_args& a) {
     for (std::size_t i = 0; i < a.urls.size(); ++i) {
         int code = curl_transfer(run_args, plan, a.urls[i], i < a.outputs.size() ? a.outputs[i] : std::string());
         if (code != 0 && first_failure == 0) first_failure = code;
+    }
+    if (!a.cookie_jar.empty() && plan.jar) { // like curl, a jar that cannot be written is a warning, not a failed transfer
+        try {
+            if (a.cookie_jar == "-") httpp::netscape::write(*plan.jar, std::cout);
+            else httpp::netscape::save(*plan.jar, httpp::path(a.cookie_jar));
+        } catch (const std::runtime_error& e) {
+            curl_error(a, e.what());
+        }
     }
     return first_failure;
 }
@@ -1050,7 +1093,7 @@ int main(int argc, char** argv) {
 
     // curl
     curl_args ca;
-    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
+    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -b -c -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
     // Not ->required(): a missing URL is reported below the way curl does (exit code 2), not as a CLI11 usage error.
     c_curl->add_option("url", ca.urls, "URL (several are fetched in turn; a failure does not stop the rest, the first one sets the exit code)");
     c_curl->set_version_flag("--version,-V", std::string("httpp curl ") + k_version + " compatible with curl " + k_curl_compat_version);
@@ -1066,6 +1109,8 @@ int main(int argc, char** argv) {
             else if (option == o_data_binary) ca.data_order.push_back(true);
         }
     });
+    c_curl->add_option("--cookie,-b", ca.cookies, "Send these cookies: 'name=value; ...', or (no '=') load a Netscape cookie file. A cookie file turns the cookie engine on (repeatable)")->type_name("DATA|FILE")->allow_extra_args(false);
+    c_curl->add_option("--cookie-jar,-c", ca.cookie_jar, "Keep the cookies the servers set (redirects included) and write them to this Netscape cookie file at the end ('-' is stdout)")->type_name("FILE");
     c_curl->add_option("--output,-o", ca.outputs, "Write the response body to this file instead of stdout (repeatable: the n-th file goes with the n-th URL)")->allow_extra_args(false);
     c_curl->add_flag("--remote-name,-O", ca.remote_name, "Write the body to a file named after the end of the URL path (for URLs without -o)");
     c_curl->add_flag("--silent,-s", ca.silent, "Hide the error line and the retry warnings");

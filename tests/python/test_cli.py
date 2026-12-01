@@ -143,6 +143,16 @@ def echo_app():
     def upload(name, request):
         return f"{name}:{request.body.decode()}"
 
+    @app.get("/setcookie")
+    def setcookie(response):
+        response.add_header("Set-Cookie", "sid=abc; Path=/")
+        response.add_header("Set-Cookie", "theme=dark; Path=/; Max-Age=3600")
+        return "set"
+
+    @app.get("/whoami")
+    def whoami(request):
+        return request.headers.get("cookie") or ""
+
     calls = {"n": 0}
 
     @app.get("/flaky")
@@ -1261,6 +1271,28 @@ def test_curl_data_binary_keeps_a_file_as_it_is_and_joins_with_d_in_command_line
     assert json.loads(plain.stdout)["body"] == "a=1"
     assert missing.returncode == 26 and "cannot read" in missing.stderr
     assert clash.returncode == 1 and "--data-binary" in clash.stderr
+
+
+def test_curl_b_sends_cookies_and_c_keeps_what_the_server_sets(httpp_exe, echo_app, tmp_path):
+    jar = tmp_path / "jar.txt"
+    with running(echo_app) as url:
+        given = run(httpp_exe, "curl", f"{url}/whoami", "-b", "a=1; b=2")
+        saved = run(httpp_exe, "curl", f"{url}/setcookie", "-c", str(jar))
+        again = run(httpp_exe, "curl", f"{url}/whoami", "-b", str(jar))
+        both = run(httpp_exe, "curl", f"{url}/whoami", "-b", str(jar), "-b", "extra=9")
+        missing = run(httpp_exe, "curl", f"{url}/whoami", "-b", str(tmp_path / "nope"))
+        bad = run(httpp_exe, "curl", f"{url}/whoami", "-b", "a b=1")
+        to_stdout = run(httpp_exe, "curl", f"{url}/setcookie", "-c", "-")
+    assert given.stdout == "a=1; b=2"
+    assert saved.returncode == 0
+    text = jar.read_text()
+    assert text.startswith("# Netscape HTTP Cookie File")
+    assert "\tsid\tabc" in text and "\ttheme\tdark" in text
+    assert again.stdout == "sid=abc; theme=dark"  # the file is read back the way curl's own is
+    assert both.stdout == "extra=9; sid=abc; theme=dark"  # the pairs given on the line come first
+    assert missing.returncode == 0 and missing.stdout == ""  # as in curl, a file that is not there is just no cookies
+    assert bad.returncode == 1 and "malformed cookie" in bad.stderr
+    assert to_stdout.returncode == 0 and "# Netscape HTTP Cookie File" in to_stdout.stdout and "\tsid\tabc" in to_stdout.stdout
 
 
 def test_curl_compressed_is_accepted_and_the_streamed_answer_asks_for_identity(httpp_exe, echo_app):

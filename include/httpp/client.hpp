@@ -1,6 +1,7 @@
 #pragma once
 
 #include "httpp/cookie.hpp"
+#include "httpp/cookie_jar.hpp"
 #include "httpp/export.hpp"
 #include "httpp/path.hpp"
 #include "httpp/url.hpp"
@@ -476,6 +477,12 @@ public:
 
     HTTPP_API request& cookie(std::string name, std::string value) &; // repeatable
     request cookie(std::string name, std::string value) && { cookie(std::move(name), std::move(value)); return std::move(*this); }
+
+    // Keeps the cookies this request receives, redirects included, in `jar` and sends the ones that belong to each hop (ADR-0120). The jar is
+    // shared, not copied: give several requests the same one to make them one session. Cookies added with cookie() or a `Cookie` header are
+    // sent first; a jar cookie of the same name is not sent beside them. A null jar turns it off again.
+    HTTPP_API request& cookie_jar(std::shared_ptr<httpp::cookie_jar> jar) &;
+    request cookie_jar(std::shared_ptr<httpp::cookie_jar> jar) && { cookie_jar(std::move(jar)); return std::move(*this); }
 
     // Upper bound, in bytes, on the response body this request will
     // buffer into response::body (after decoding a gzip or deflate body).

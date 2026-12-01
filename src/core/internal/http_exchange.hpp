@@ -103,6 +103,9 @@ struct request_spec {
     // error-status handling stays in the sink's on_head; a redirect that is followed is never offered to it.
     std::shared_ptr<body_sink> sink;
     int redirects_left = redirect_limit;
+    // The jar that supplies the `Cookie` header of every hop and keeps the `Set-Cookie` of every answer (ADR-0120); shared by the copies a
+    // redirect or a retry makes. Null: no cookie handling beyond the headers the caller set.
+    std::shared_ptr<cookie_jar> jar;
 };
 
 // Where a session sends its requests.

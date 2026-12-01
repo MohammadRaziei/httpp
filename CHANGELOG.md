@@ -9,6 +9,8 @@ such changes are listed under **Changed**).
 
 ### Added
 
+- **`httpp::cookie_jar`, `httpp::netscape` and `request::cookie_jar` (ADR-0120).** A jar keeps the cookies a request receives (`Set-Cookie` of every answer, a redirect's included) and sends back, on each hop, the ones that belong there: host-only against `Domain`, path, `Secure`, expiry and the RFC 6265 order, and a cookie that a server expires is deleted. `httpp::netscape::load` / `save` / `read` / `write` read and write curl's cookie-file format. The jar and the file format are separate pieces; C++ only for now, there is no Python binding yet.
+- **`httpp curl -b` and `-c` (ADR-0120).** `-b "a=1; b=2"` sends cookies, `-b FILE` loads a Netscape cookie file, `-c FILE` writes the cookies the servers set (`-` is standard output).
 - **`httpp curl --data-binary` (ADR-0119).** Like `-d`, but `@file` and `@-` are sent exactly as they are, line breaks included. All `-d` and `--data-binary` pieces are joined with `&` in the order they stand on the command line, as curl does. `-T`, `--json` and `-F` refuse it, as they refuse `-d`.
 - **README: a section on typed parameters and `httpp.models`.** The Pydantic-v2-shaped model layer (`BaseModel`, `Field`, validators, `model_dump` and `model_validate`) was in the package but not in the README.
 
