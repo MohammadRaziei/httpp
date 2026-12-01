@@ -290,6 +290,7 @@ struct curl_args {
     std::vector<std::string> headers;
     std::vector<std::string> cookies; // every -b: "name=value; ..." to send, or (no '=') a Netscape cookie file to load
     std::string cookie_jar;           // -c: write the cookies to this file when the transfer ends ('-' is stdout)
+    bool junk_session_cookies = false; // -j: the session cookies of a -b file are not used
     std::vector<std::string> data; // every -d; joined with '&' like curl; "@file" reads a file without its line breaks
     std::vector<std::string> data_binary; // every --data-binary: as -d, but a "@file" is sent exactly as it is
     std::vector<bool> data_order;         // for each -d (false) and --data-binary (true) in command-line order, so the pieces are joined in that order
@@ -382,6 +383,24 @@ constexpr int curl_exit_cacert = 77;      // CURLE_SSL_CACERT_BADFILE: the --cac
 constexpr int curl_exit_read_error = 26;  // CURLE_READ_ERROR: a file for -d or -T could not be read
 
 // "error: ..." on stderr, unless -s hides it and -S does not bring it back.
+// The proxy for one URL, as curl picks it: -x, else the environment (http_proxy, https_proxy, all_proxy), unless --noproxy or no_proxy lists
+// the host. A proxy that cannot be used is not thrown: `error` says why, so that the caller can report it as curl does (exit code 5).
+struct proxy_choice {
+    std::optional<httpp::url> proxy; // none: go direct
+    std::string error;               // empty when the choice is usable
+};
+
+proxy_choice choose_proxy(const curl_args& a, const std::string& url) {
+    proxy_choice chosen;
+    try {
+        chosen.proxy = httpp::resolve_proxy(httpp::parse_url(url), a.has_proxy ? std::optional<std::string>(a.proxy) : std::nullopt,
+                                            a.has_noproxy ? std::optional<std::string>(a.noproxy) : std::nullopt);
+    } catch (const std::exception& e) {
+        chosen.error = e.what();
+    }
+    return chosen;
+}
+
 void curl_error(const curl_args& a, const std::string& message) {
     if (!a.silent || a.show_error) std::cerr << "error: " << message << std::endl;
 }
@@ -505,16 +524,10 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
     if (chosen.empty() && !a.upload_file.empty()) chosen = "PUT";
     const std::string effective = chosen.empty() ? (plan.has_body ? "POST" : "GET") : chosen;
 
-    // The proxy for this URL, as curl picks it: -x, else the environment (http_proxy, https_proxy, all_proxy), unless --noproxy or
-    // no_proxy lists the host. ponytail: chosen for the first URL; a redirect to another host keeps it.
-    std::optional<httpp::url> proxy;
-    std::string proxy_error;
-    try {
-        proxy = httpp::resolve_proxy(httpp::parse_url(url), a.has_proxy ? std::optional<std::string>(a.proxy) : std::nullopt,
-                                     a.has_noproxy ? std::optional<std::string>(a.noproxy) : std::nullopt);
-    } catch (const std::exception& e) {
-        proxy_error = e.what();
-    }
+    // ponytail: the proxy is chosen for the first URL; a redirect to another host keeps it.
+    const proxy_choice picked = choose_proxy(a, url);
+    const std::optional<httpp::url>& proxy = picked.proxy;
+    const std::string& proxy_error = picked.error;
 
     auto fill = [&](httpp::request& req) {
         if (proxy) req.proxy(*proxy);
@@ -753,6 +766,7 @@ int cmd_curl(const curl_args& a) {
         }
     }
     if (!a.cookie_jar.empty() && !plan.jar) plan.jar = std::make_shared<httpp::cookie_jar>();
+    if (a.junk_session_cookies && plan.jar) plan.jar->remove_session_cookies(); // only what the files brought in: the servers have not answered yet
 
     if (a.has_user) {
         std::size_t colon = a.user.find(':'); // only the first colon splits: a password may contain more
@@ -1093,7 +1107,7 @@ int main(int argc, char** argv) {
 
     // curl
     curl_args ca;
-    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -b -c -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
+    auto* c_curl = app.add_subcommand("curl", "Make requests (a curl-like subset: -X -H -b -c -j -d --data-binary -o -O -f -s -S -i -I -v -L -m -u -A -e -w -T -F -D -d @file --compressed --retry; several URLs).");
     // Not ->required(): a missing URL is reported below the way curl does (exit code 2), not as a CLI11 usage error.
     c_curl->add_option("url", ca.urls, "URL (several are fetched in turn; a failure does not stop the rest, the first one sets the exit code)");
     c_curl->set_version_flag("--version,-V", std::string("httpp curl ") + k_version + " compatible with curl " + k_curl_compat_version);
@@ -1110,6 +1124,7 @@ int main(int argc, char** argv) {
         }
     });
     c_curl->add_option("--cookie,-b", ca.cookies, "Send these cookies: 'name=value; ...', or (no '=') load a Netscape cookie file. A cookie file turns the cookie engine on (repeatable)")->type_name("DATA|FILE")->allow_extra_args(false);
+    c_curl->add_flag("--junk-session-cookies,-j", ca.junk_session_cookies, "Ignore the session cookies (the ones with no expiry) of the cookie files given with -b; those the servers set during this run are kept");
     c_curl->add_option("--cookie-jar,-c", ca.cookie_jar, "Keep the cookies the servers set (redirects included) and write them to this Netscape cookie file at the end ('-' is stdout)")->type_name("FILE");
     c_curl->add_option("--output,-o", ca.outputs, "Write the response body to this file instead of stdout (repeatable: the n-th file goes with the n-th URL)")->allow_extra_args(false);
     c_curl->add_flag("--remote-name,-O", ca.remote_name, "Write the body to a file named after the end of the URL path (for URLs without -o)");

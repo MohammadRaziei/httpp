@@ -1,0 +1,47 @@
+---
+id: cookies
+title: Keep cookies between requests
+---
+
+A client does not keep cookies unless you give it a **cookie jar**. The jar stores what the `Set-Cookie` headers say (the answer of every redirect too) and sends back, on each request, only the cookies that belong to that host and path, by the rules of RFC 6265: host-only against `Domain`, path, `Secure`, expiry, and a cookie a server expires is deleted. Without a jar nothing is kept, as before.
+
+## Python
+
+```python
+import httpp
+
+jar = httpp.CookieJar()
+jar.load("cookies.txt")                      # optional: the Netscape format, the one curl's -b and -c use
+
+client = httpp.Client("https://example.com", cookie_jar=jar)
+client.post("/login", form={"user": "ann", "password": "secret"})   # Set-Cookie of the answer goes into the jar
+client.get("/account")                                              # and the cookies that belong there are sent
+
+jar.save("cookies.txt")
+```
+
+`AsyncClient(url, cookie_jar=jar)`, `Request(url, cookie_jar=jar)` (or `Request(url).cookie_jar(jar)`) and `Download(url, path).cookie_jar(jar)` take it the same way. The jar is **shared, not copied**: a request made from a client, a `clone()` of it and two clients that were given the same jar are one session. It is safe to use from several threads. Cookies you give a request with `cookies=` or a `Cookie` header are sent first, and a jar cookie of the same name is not sent beside them.
+
+`jar.cookies()` lists what it holds (name, value, domain, path, expires, secure, http_only, host_only), `len(jar)` counts it, and `clear()`, `remove_expired()` and `remove_session_cookies()` empty it in part or whole. `load()` and `save()` raise `OSError` when the file cannot be read or written.
+
+## C++
+
+```cpp
+auto jar = std::make_shared<httpp::cookie_jar>();
+httpp::netscape::load(*jar, "cookies.txt");
+
+httpp::client session("https://example.com");
+session.cookie_jar(jar);                       // the same setter on client, async_client, request and download
+session.post("/login", "user=ann&password=secret", "application/x-www-form-urlencoded");
+auto page = session.get("/account");
+
+httpp::netscape::save(*jar, "cookies.txt");
+```
+
+`httpp::cookie_jar` knows nothing about files or URLs: it takes the host, path and `https` or not of a request in a small `httpp::cookie_scope`. The cookie file format is the separate `httpp::netscape` module (`read` and `write` on streams, `load` and `save` on files), so another format is another module.
+
+## What it does not do
+
+There is no public-suffix list, so a `Domain` with no dot (`com`) is refused but `co.uk` is not. `SameSite` is not applied: a jar serves one client, not a page that embeds other sites. The per-domain limits of RFC 6265 are not enforced.
+
+From the command line, `httpp curl -b` and `-c` use the same jar, see [the curl command](./curl-command.mdx).

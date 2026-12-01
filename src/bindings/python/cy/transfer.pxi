@@ -228,6 +228,12 @@ cdef class Download:
         self._dl.proxy(proxy_url.encode("utf-8"))
         return self
 
+    def cookie_jar(self, jar):
+        """Keep the cookies that come back in this CookieJar and send the ones that belong to each step of the download (the file, the size
+        probe, a checksum file), by the rules of the jar. None turns it off."""
+        py_download_set_jar(self._dl[0], _jar_of(jar))
+        return self
+
     def verify(self, cbool enable):
         """https: verify the server certificate (default True)."""
         self._dl.verify(enable)
@@ -547,7 +553,7 @@ cdef class Request:
     def __init__(self, str url, *, method=None, params=None, headers=None, data=None, json=None, form=None,
                  content_type=None, cookies=None, timeout=None, max_redirects=None, auto_compression=None,
                  connect_timeout=None, max_time=None, basic_auth=None, bearer=None, verify=None, ca_file=None,
-                 proxy=None, max_response_size=None, retry=None, retry_delay=None, retry_connrefused=None,
+                 proxy=None, max_response_size=None, retry=None, retry_delay=None, retry_connrefused=None, cookie_jar=None,
                  save_to=None, save_in=None, create_dirs=None, overwrite=None, include_head=None,
                  on_body=None, on_head=None, on_retry=None, fields=None, files=None, body_file=None, progress=None):
         """Every keyword is the name of a setter and does what the setter does, so Request(url, method="PUT",
@@ -586,6 +592,8 @@ cdef class Request:
             self.body_file(body_file)
         for name, value in (cookies.items() if hasattr(cookies, "items") else cookies or ()):
             self.cookie(name, value)
+        if cookie_jar is not None:
+            self.cookie_jar(cookie_jar)
         if timeout is not None:
             self.timeout(timeout)
         if max_redirects is not None:
@@ -797,6 +805,12 @@ cdef class Request:
         self._req.proxy(proxy_url.encode("utf-8"))
         return self
 
+    def cookie_jar(self, jar):
+        """Keep the cookies that come back (a redirect's too) in this CookieJar and send the ones that belong to each hop. Cookies given
+        with cookie() or a Cookie header go first, and a jar cookie of the same name is not sent beside them. None turns it off."""
+        py_request_set_jar(self._req[0], _jar_of(jar))
+        return self
+
     def retry(self, int times):
         """Send the request again up to this many more times after a try that may pass: a timeout, a status 408, 429, 500,
         502, 503 or 504 (and a failed connection with retry_connrefused()). Any other answer is final. 0 (default) never
@@ -1002,15 +1016,19 @@ cdef class _AsyncClientCore:
     def __init__(self, str base_url, size_t max_connections=8, *, headers=None, timeout=None,
                  max_redirects=None, connect_timeout=None, max_time=None,
                  cbool auto_compression=True, basic_auth=None, bearer=None, cbool verify=True, ca_file=None,
-                 proxy=None, retry=None, retry_delay=None, retry_connrefused=None):
+                 proxy=None, retry=None, retry_delay=None, retry_connrefused=None, cookie_jar=None):
         self._cli = new cpp_async_client(base_url.encode("utf-8"), max_connections)
         _apply_client_options(self._cli, headers, timeout, max_redirects, connect_timeout, max_time,
                               auto_compression, basic_auth, bearer, verify, ca_file, proxy,
-                              retry, retry_delay, retry_connrefused)
+                              retry, retry_delay, retry_connrefused, cookie_jar)
 
     def __dealloc__(self):
         if self._cli is not NULL:
             del self._cli
+
+    @property
+    def cookie_jar(self):
+        return _wrap_jar(py_async_get_jar(self._cli[0]))
 
     def clone(self):
         cdef _AsyncClientCore other = _AsyncClientCore.__new__(_AsyncClientCore)

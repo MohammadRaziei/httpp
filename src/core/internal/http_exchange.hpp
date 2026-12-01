@@ -138,6 +138,9 @@ struct session_settings {
     bool keep_alive = true;
     bool has_basic = false;
     std::string user, password, bearer;
+    // The jar that supplies the `Cookie` header of every hop and keeps the `Set-Cookie` of every answer (ADR-0120, ADR-0121). Shared, not
+    // copied: a request made from a client holds the client's jar, so they are one session. Null: no cookie handling.
+    std::shared_ptr<cookie_jar> jar;
 
     // The rules of the settings, once (ADR-0093): what a setter does beyond storing the value. They are not accessors
     // (the fields carry the names), so they keep the `set_` prefix.

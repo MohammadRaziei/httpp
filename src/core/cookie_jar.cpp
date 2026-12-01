@@ -261,6 +261,11 @@ void cookie_jar::remove_expired(time_point now) {
     impl_->items.erase(std::remove_if(impl_->items.begin(), impl_->items.end(), [&](const stored_cookie& c) { return expired(c, now); }), impl_->items.end());
 }
 
+void cookie_jar::remove_session_cookies() {
+    std::lock_guard<std::mutex> hold(impl_->lock);
+    impl_->items.erase(std::remove_if(impl_->items.begin(), impl_->items.end(), [](const stored_cookie& c) { return !c.expires; }), impl_->items.end());
+}
+
 void cookie_jar::clear() {
     std::lock_guard<std::mutex> hold(impl_->lock);
     impl_->items.clear();

@@ -2,6 +2,7 @@
 #include "utest/utest.h"
 #include "httpp/client.hpp"
 #include "httpp/cookie_jar.hpp"
+#include "httpp/download.hpp"
 #include "httpp/server.hpp"
 #include "httpp/utils.hpp"
 #include "local_server.hpp"
@@ -283,4 +284,45 @@ UTEST(httpp_cookie_jar, a_clone_shares_the_jar_of_the_request_it_was_made_from) 
     base.cookie_jar(jar);
     base.clone().run();
     ASSERT_EQ(1u, jar->size());
+}
+
+// ---- on a client (ADR-0121) ----
+
+UTEST(httpp_cookie_jar, a_client_with_a_jar_is_one_session_for_its_calls_and_for_the_requests_made_from_it) {
+    local_server srv([](httpp::server& s) {
+        s.get("/set", [](const httpp::server_request&, httpp::response& res) { res.set_cookie(httpp::cookie("sid", "abc").path("/")); });
+        s.get("/who", [](const httpp::server_request& r, httpp::response& res) { res.body = r.header("Cookie"); });
+    });
+    auto jar = std::make_shared<cookie_jar>();
+    httpp::client session(srv.url(""));
+    ASSERT_TRUE(session.cookie_jar() == nullptr);
+    session.cookie_jar(jar);
+    ASSERT_TRUE(session.cookie_jar() == jar);
+    session.get("/set");
+    ASSERT_EQ(1u, jar->size());
+    ASSERT_STREQ("sid=abc", session.get("/who").body.c_str());
+    ASSERT_STREQ("sid=abc", session.make_request("/who").run().body.c_str()); // a request made from the client holds its jar
+    ASSERT_STREQ("sid=abc", session.clone().get("/who").body.c_str());         // so does an independent copy: the jar is shared, not copied
+    session.cookie_jar(nullptr);
+    ASSERT_STREQ("", session.get("/who").body.c_str());
+    ASSERT_EQ(1u, jar->size()); // turning it off does not empty it
+}
+
+UTEST(httpp_cookie_jar, an_async_client_and_a_download_take_the_same_setter) {
+    auto jar = std::make_shared<cookie_jar>();
+    httpp::async_client many("http://127.0.0.1:1/");
+    many.cookie_jar(jar);
+    ASSERT_TRUE(many.cookie_jar() == jar);
+    httpp::download fetch(httpp::url("http://127.0.0.1:1/f"), httpp::path());
+    fetch.cookie_jar(jar);
+    ASSERT_TRUE(fetch.cookie_jar() == jar);
+}
+
+UTEST(httpp_cookie_jar, remove_session_cookies_keeps_the_ones_with_an_expiry) {
+    cookie_jar jar;
+    jar.store({"h", "/"}, "session=1", t0);
+    jar.store({"h", "/"}, "lasting=2; Max-Age=3600", t0);
+    jar.remove_session_cookies();
+    ASSERT_EQ(1u, jar.size());
+    ASSERT_STREQ("lasting=2", sent(jar, "h").c_str());
 }

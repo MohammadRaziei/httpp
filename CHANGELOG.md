@@ -7,8 +7,14 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Changed
+
+- **`httpp curl` picks its proxy in one function (`choose_proxy`), outside the transfer (ADR-0121).** No change in behaviour.
+
 ### Added
 
+- **A cookie jar on `client`, `async_client`, `request` and `download`, and `httpp.CookieJar` in Python (ADR-0121).** `cookie_jar(jar)` is now a setting of the `configurable` family, so one call on a client gives every call, every request made from it and every copy the same session. Python: `httpp.CookieJar()` with `load`, `save`, `clear`, `remove_expired`, `remove_session_cookies`, `cookies()` and `len()`; `Client(..., cookie_jar=jar)`, `AsyncClient(..., cookie_jar=jar)`, `Request(..., cookie_jar=jar)` / `.cookie_jar(jar)`, `Download.cookie_jar(jar)`, and the read-only `cookie_jar` of a client. `cookie_jar::remove_session_cookies()` is new.
+- **`httpp curl -j` (ADR-0121).** Ignores the session cookies of the `-b` files.
 - **`httpp::cookie_jar`, `httpp::netscape` and `request::cookie_jar` (ADR-0120).** A jar keeps the cookies a request receives (`Set-Cookie` of every answer, a redirect's included) and sends back, on each hop, the ones that belong there: host-only against `Domain`, path, `Secure`, expiry and the RFC 6265 order, and a cookie that a server expires is deleted. `httpp::netscape::load` / `save` / `read` / `write` read and write curl's cookie-file format. The jar and the file format are separate pieces; C++ only for now, there is no Python binding yet.
 - **`httpp curl -b` and `-c` (ADR-0120).** `-b "a=1; b=2"` sends cookies, `-b FILE` loads a Netscape cookie file, `-c FILE` writes the cookies the servers set (`-` is standard output).
 - **`httpp curl --data-binary` (ADR-0119).** Like `-d`, but `@file` and `@-` are sent exactly as they are, line breaks included. All `-d` and `--data-binary` pieces are joined with `&` in the order they stand on the command line, as curl does. `-T`, `--json` and `-F` refuse it, as they refuse `-d`.

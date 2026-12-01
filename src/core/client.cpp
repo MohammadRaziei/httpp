@@ -61,6 +61,8 @@ void detail::settings_ref::bearer(const std::string& token) const { g_->update([
 void detail::settings_ref::proxy(const url& proxy_url) const { g_->update([&](session_settings& s) { s.set_proxy(proxy_url); }); }
 void detail::settings_ref::verify(bool enable) const { g_->update([&](session_settings& s) { s.verify = enable; }); }
 bool detail::settings_ref::verify() const { return g_->read([](const session_settings& s) { return s.verify; }); }
+void detail::settings_ref::cookie_jar(std::shared_ptr<httpp::cookie_jar> jar) const { g_->update([&](session_settings& s) { s.jar = std::move(jar); }); }
+std::shared_ptr<httpp::cookie_jar> detail::settings_ref::cookie_jar() const { return g_->read([](const session_settings& s) { return s.jar; }); }
 void detail::settings_ref::ca_file(const path& file) const { g_->update([&](session_settings& s) { s.ca_file = file.str(); }); }
 path detail::settings_ref::ca_file() const { return path(g_->read([](const session_settings& s) { return s.ca_file; })); }
 
@@ -161,7 +163,6 @@ struct request::impl {
     std::function<void(std::uint64_t, std::uint64_t)> on_progress_fn; // progress()
     header_list headers;      // repeatable, in the order given
     header_list params, cookies;
-    std::shared_ptr<httpp::cookie_jar> jar; // cookie_jar() (ADR-0120): shared with whoever else holds it
     guarded_settings settings; // timeout, redirects, auth, proxy, TLS, size limit
     std::function<bool(std::string_view)> on_piece; // on_body(): streams the final body (ADR-0077)
     std::function<bool(const response&)> on_head_fn;
@@ -220,7 +221,6 @@ struct request::impl {
                                         type, out, error))
             return false;
         out.source = std::move(source);
-        out.jar = jar;
         if (saving_body) {
             auto keep = std::make_shared<saving>();
             auto sink = std::make_shared<detail::body_sink>();
@@ -310,7 +310,6 @@ request request::clone() const {
     to.headers = from.headers;
     to.params = from.params;
     to.cookies = from.cookies;
-    to.jar = from.jar;
     to.on_piece = from.on_piece;
     to.on_head_fn = from.on_head_fn;
     to.on_retry_fn = from.on_retry_fn;
@@ -396,10 +395,6 @@ request& request::progress(std::function<void(std::uint64_t, std::uint64_t)> not
 request& request::cookie(std::string name, std::string value) & {
     httpp::cookie check(name, value); // refuses what could not be sent as a Cookie pair
     impl_->cookies.emplace_back(std::move(name), std::move(value));
-    return *this;
-}
-request& request::cookie_jar(std::shared_ptr<httpp::cookie_jar> jar) & {
-    impl_->jar = std::move(jar);
     return *this;
 }
 request& request::max_response_size(std::size_t bytes) & {

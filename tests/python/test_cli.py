@@ -1295,6 +1295,16 @@ def test_curl_b_sends_cookies_and_c_keeps_what_the_server_sets(httpp_exe, echo_a
     assert to_stdout.returncode == 0 and "# Netscape HTTP Cookie File" in to_stdout.stdout and "\tsid\tabc" in to_stdout.stdout
 
 
+def test_curl_j_ignores_the_session_cookies_of_a_cookie_file(httpp_exe, echo_app, tmp_path):
+    jar = tmp_path / "jar.txt"
+    jar.write_text("127.0.0.1\tFALSE\t/\tFALSE\t0\tsession\t1\n127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tlasting\t2\n")
+    with running(echo_app) as url:
+        kept = run(httpp_exe, "curl", f"{url}/whoami", "-b", str(jar))
+        junked = run(httpp_exe, "curl", f"{url}/whoami", "-b", str(jar), "-j")
+    assert kept.stdout == "session=1; lasting=2"
+    assert junked.stdout == "lasting=2"
+
+
 def test_curl_compressed_is_accepted_and_the_streamed_answer_asks_for_identity(httpp_exe, echo_app):
     with running(echo_app) as url:
         plain = run(httpp_exe, "curl", f"{url}/echo")

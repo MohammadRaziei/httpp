@@ -213,6 +213,7 @@ bool session_settings::make_spec(const endpoint& where, const std::string& metho
     out.proxy = proxy;
     out.max_response_size = max_response_size;
     out.keep_alive = keep_alive;
+    out.jar = jar;
     return true;
 }
 

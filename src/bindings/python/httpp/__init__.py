@@ -26,7 +26,7 @@ if _sys.platform == "win32" and hasattr(_os, "add_dll_directory"):
     _os.add_dll_directory(_bin_dir)
 
 # Import the compiled Cython module
-from .httpp_python import Client, Directory, download, Download, DownloadResult, FileBrowser, FileLock, Request, Response, Swagger, URL, proxy_from_environment, resolve_proxy
+from .httpp_python import Client, CookieJar, Directory, download, Download, DownloadResult, FileBrowser, FileLock, Request, Response, Swagger, URL, proxy_from_environment, resolve_proxy
 from .httpp_utils_python import set_log_file, set_log_system, set_log_callback
 from . import _log
 from ._log import bridge_logger, set_log_level
@@ -67,7 +67,7 @@ def get_cmake_dir():
 
 
 __all__ = [
-    "Client", "AsyncClient", "Request", "Response", "Server", "FileBrowser", "Directory", "FileLock", "Swagger", "run", "WebSocket", "WebSocketDisconnect", "ServerRequest", "ResponseHead", "file", "redirect", "set_cookie", "download", "Download", "DownloadResult", "URL", "openapi", "progress", "utils",
+    "Client", "AsyncClient", "CookieJar", "Request", "Response", "Server", "FileBrowser", "Directory", "FileLock", "Swagger", "run", "WebSocket", "WebSocketDisconnect", "ServerRequest", "ResponseHead", "file", "redirect", "set_cookie", "download", "Download", "DownloadResult", "URL", "openapi", "progress", "utils",
     "Query", "Path", "Header", "Cookie", "Body", "Depends", "APIRouter", "BackgroundTasks", "Form", "File", "UploadFile", "FormData",
     "HTTPException", "JSONResponse", "PlainTextResponse", "HTMLResponse", "RedirectResponse",
     "StreamingResponse", "FileResponse", "responses", "status", "middleware", "security", "CORSMiddleware", "TrustedHostMiddleware", "GZipMiddleware", "HTTPSRedirectMiddleware", "ProxyHeadersMiddleware", "BasicAuthMiddleware", "RateLimitMiddleware",

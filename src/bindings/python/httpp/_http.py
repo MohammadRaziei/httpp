@@ -19,13 +19,18 @@ class AsyncClient:
     flight (extra ones wait their turn). The C++ counterpart is httpp::async_client.
 
     `**client_options` are the same as for Client: headers, timeout, max_redirects, connect_timeout, max_time,
-    auto_compression, basic_auth, bearer, verify, ca_file, proxy (each the name of a setter).
+    auto_compression, basic_auth, bearer, verify, ca_file, proxy, cookie_jar (each the name of a setter).
     """
 
     def __init__(self, base_url, *, max_connections=8, **client_options):
         if max_connections < 1:
             raise ValueError("max_connections must be at least 1")
         self._core = _AsyncClientCore(base_url, max_connections, **client_options)  # validates the URL now
+
+    @property
+    def cookie_jar(self):
+        """The CookieJar this client keeps its cookies in (the one given to the constructor), or None."""
+        return self._core.cookie_jar
 
     def clone(self):
         """A new client to the same base URL with the same settings and max_connections, independent of this

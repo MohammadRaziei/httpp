@@ -73,6 +73,7 @@ public:
     HTTPP_API std::vector<stored_cookie> cookies() const; // a copy of everything held (expired ones too, until remove_expired())
     HTTPP_API std::size_t size() const;
     HTTPP_API void remove_expired(clock::time_point now = clock::now());
+    HTTPP_API void remove_session_cookies(); // every cookie with no expiry: what curl's -j does to a file that was just loaded
     HTTPP_API void clear();
 
 private:

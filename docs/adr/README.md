@@ -83,6 +83,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0118](0118-str-cat-str-cat-to-and-print.md) | `str_cat`, `str_cat_to` and `print` join pieces into text with no format string; `HTTPP_NO_PRINT` leaves `print` out | implemented |
 | [0119](0119-curl-lookup-exit-code-and-data-binary.md) | `httpp curl` exits 6 for a failed lookup (`error_kind::resolve`) and gets `--data-binary` | implemented |
 | [0120](0120-cookie-jar.md) | A cookie jar (`httpp::cookie_jar`) with the Netscape file format as a separate module; `httpp curl -b` and `-c` | implemented |
+| [0121](0121-cookie-jar-on-clients-and-in-python.md) | The cookie jar is a setting of `configurable` (client, async_client, request, download) and `httpp.CookieJar` in Python; `httpp curl -j`; `choose_proxy` | implemented |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -93,7 +94,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0121** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0122** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

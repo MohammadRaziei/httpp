@@ -24,6 +24,7 @@ import traceback
 
 # The module is split into textual includes (Cython .pxi files), in this order; one module, one .so.
 include "cy/declarations.pxi"
+include "cy/cookie_jar.pxi"
 include "cy/client.pxi"
 include "cy/request.pxi"
 include "cy/async_routes.pxi"

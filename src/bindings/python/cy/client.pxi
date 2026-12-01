@@ -233,7 +233,7 @@ cdef bytes _fs(object p):
 
 cdef void _apply_client_options(_cpp_http_client* cli, headers, timeout, max_redirects, connect_timeout,
                                 max_time, cbool auto_compression, basic_auth, bearer, cbool verify, ca_file, proxy,
-                                retry=None, retry_delay=None, retry_connrefused=None) except *:
+                                retry=None, retry_delay=None, retry_connrefused=None, cookie_jar=None) except *:
     """The options httpp.Client and httpp.AsyncClient share (the C++ client and async_client have the same setters)."""
     if headers:
         for name, value in (headers.items() if hasattr(headers, "items") else headers):
@@ -274,6 +274,11 @@ cdef void _apply_client_options(_cpp_http_client* cli, headers, timeout, max_red
         if not isinstance(proxy, str):
             raise TypeError("proxy must be a URL string such as 'http://user:pass@127.0.0.1:3128'")
         cli.proxy(proxy.encode("utf-8"))
+    if cookie_jar is not None:
+        if _cpp_http_client is cpp_client:
+            py_client_set_jar(cli[0], _jar_of(cookie_jar))
+        else:
+            py_async_set_jar(cli[0], _jar_of(cookie_jar))
 
 
 cdef extern from *:
@@ -306,14 +311,14 @@ cdef class Client:
     def __init__(self, str host_or_url, port=None, cbool ssl=False, *, headers=None, timeout=None,
                  max_redirects=None, connect_timeout=None, max_time=None,
                  cbool auto_compression=True, basic_auth=None, bearer=None, cbool verify=True, ca_file=None,
-                 proxy=None, cbool keep_alive=True, retry=None, retry_delay=None, retry_connrefused=None):
+                 proxy=None, cbool keep_alive=True, retry=None, retry_delay=None, retry_connrefused=None, cookie_jar=None):
         if port is None:
             self._cli = new cpp_client(host_or_url.encode("utf-8"))
         else:
             self._cli = new cpp_client(host_or_url.encode("utf-8"), <int>port, ssl)
         _apply_client_options(self._cli, headers, timeout, max_redirects, connect_timeout, max_time,
                               auto_compression, basic_auth, bearer, verify, ca_file, proxy,
-                              retry, retry_delay, retry_connrefused)
+                              retry, retry_delay, retry_connrefused, cookie_jar)
         if not keep_alive:
             self._cli.keep_alive(False)
 
@@ -370,6 +375,11 @@ cdef class Client:
         """Send this header with every request from now on."""
         self._cli.header(name.encode("utf-8"), value.encode("utf-8"))
         return self
+
+    @property
+    def cookie_jar(self):
+        """The CookieJar this session keeps its cookies in (the one given to the constructor), or None."""
+        return _wrap_jar(py_client_get_jar(self._cli[0]))
 
     def clone(self):
         """A new session to the same base URL with a copy of the current settings, independent of this one:
