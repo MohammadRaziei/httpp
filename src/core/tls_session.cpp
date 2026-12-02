@@ -191,7 +191,7 @@ struct tls_session::impl {
     std::size_t in_pos = 0;
     std::string out;       // ciphertext waiting to be sent
     bool ready = false;
-    bool starved = false;  // set when mbedtls asked for ciphertext and `in` was empty: the only honest reason for WANT_READ
+    bool starved = false;  // the last mbedtls call ran into an empty `in`: mbedtls really is waiting for the peer
 
     static int send_cb(void* p, const unsigned char* b, std::size_t n) {
         static_cast<impl*>(p)->out.append(reinterpret_cast<const char*>(b), n);
@@ -207,7 +207,11 @@ struct tls_session::impl {
         if (s->in_pos == s->in.size()) { s->in.clear(); s->in_pos = 0; }
         return static_cast<int>(k);
     }
-    std::size_t pending() const { return in.size() - in_pos; }
+    // Only a WANT_READ that came from recv_cb means "send me more". mbedtls also returns WANT_READ by itself, after it has taken a
+    // record off the input without producing any plaintext (a TLS 1.3 NewSessionTicket sets the message aside and answers WANT_READ,
+    // a non-fatal alert is skipped the same way: ssl_msg.c). The caller must call again, whatever is or is not left in `in`; waiting
+    // on the socket instead leaves the next record sitting in mbedtls. The cap only keeps a misbehaving peer from holding a thread.
+    static constexpr int max_internal_wants = 64;
 };
 
 tls_session::tls_session(std::shared_ptr<const tls_context> ctx, const std::string& host)
@@ -240,15 +244,12 @@ std::string tls_session::take_output() { std::string s; s.swap(impl_->out); retu
 
 tls_session::result tls_session::handshake() {
     if (impl_->ready) return result::ok;
-    for (;;) {
+    for (int internal_wants = 0;;) {
         impl_->starved = false;
         int r = mbedtls_ssl_handshake(&impl_->ssl);
         if (r == 0) { impl_->ready = true; return result::ok; }
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            // mbedtls reads ahead: it moves every byte we feed it into its own buffer and may return WANT_READ after handling one
-            // record while the next is already inside it, where pending() cannot see it. Only a WANT_READ that came with an empty
-            // `in` means it needs more from the peer; any other one means go again.
-            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved) continue;
+            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved && ++internal_wants < impl::max_internal_wants) continue; // see impl::max_internal_wants
             return result::more;
         }
         error_ = "TLS handshake failed: " + mbed_error(r);
@@ -278,16 +279,13 @@ tls_session::result tls_session::write(const std::string& plain) {
 
 tls_session::result tls_session::read(std::string& plain) {
     unsigned char buf[16384];
-    for (;;) {
+    for (int internal_wants = 0;;) {
         impl_->starved = false;
         int r = mbedtls_ssl_read(&impl_->ssl, buf, sizeof buf);
         if (r > 0) { plain.append(reinterpret_cast<char*>(buf), static_cast<std::size_t>(r)); return result::ok; }
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue; // TLS 1.3, harmless
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            // Same as in handshake(): a TLS 1.3 NewSessionTicket and the response often arrive in one TCP segment; mbedtls
-            // swallows both, handles the ticket and may report WANT_READ with the response record already buffered inside it.
-            // Waiting on the socket then would hang until the timeout.
-            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved) continue;
+            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved && ++internal_wants < impl::max_internal_wants) continue; // see impl::max_internal_wants
             return result::more;
         }
         if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return result::closed;
