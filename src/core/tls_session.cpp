@@ -191,6 +191,7 @@ struct tls_session::impl {
     std::size_t in_pos = 0;
     std::string out;       // ciphertext waiting to be sent
     bool ready = false;
+    bool starved = false;  // set when mbedtls asked for ciphertext and `in` was empty: the only honest reason for WANT_READ
 
     static int send_cb(void* p, const unsigned char* b, std::size_t n) {
         static_cast<impl*>(p)->out.append(reinterpret_cast<const char*>(b), n);
@@ -199,7 +200,7 @@ struct tls_session::impl {
     static int recv_cb(void* p, unsigned char* b, std::size_t n) {
         auto* s = static_cast<impl*>(p);
         std::size_t avail = s->in.size() - s->in_pos;
-        if (avail == 0) return MBEDTLS_ERR_SSL_WANT_READ;
+        if (avail == 0) { s->starved = true; return MBEDTLS_ERR_SSL_WANT_READ; }
         std::size_t k = std::min(n, avail);
         std::memcpy(b, s->in.data() + s->in_pos, k);
         s->in_pos += k;
@@ -240,12 +241,14 @@ std::string tls_session::take_output() { std::string s; s.swap(impl_->out); retu
 tls_session::result tls_session::handshake() {
     if (impl_->ready) return result::ok;
     for (;;) {
-        std::size_t before = impl_->pending();
+        impl_->starved = false;
         int r = mbedtls_ssl_handshake(&impl_->ssl);
         if (r == 0) { impl_->ready = true; return result::ok; }
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            // mbedtls may stop with input left over after consuming a record: go again while it makes progress.
-            if (impl_->pending() > 0 && impl_->pending() < before) continue;
+            // mbedtls reads ahead: it moves every byte we feed it into its own buffer and may return WANT_READ after handling one
+            // record while the next is already inside it, where pending() cannot see it. Only a WANT_READ that came with an empty
+            // `in` means it needs more from the peer; any other one means go again.
+            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved) continue;
             return result::more;
         }
         error_ = "TLS handshake failed: " + mbed_error(r);
@@ -276,12 +279,15 @@ tls_session::result tls_session::write(const std::string& plain) {
 tls_session::result tls_session::read(std::string& plain) {
     unsigned char buf[16384];
     for (;;) {
-        std::size_t before = impl_->pending();
+        impl_->starved = false;
         int r = mbedtls_ssl_read(&impl_->ssl, buf, sizeof buf);
         if (r > 0) { plain.append(reinterpret_cast<char*>(buf), static_cast<std::size_t>(r)); return result::ok; }
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue; // TLS 1.3, harmless
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            if (impl_->pending() > 0 && impl_->pending() < before) continue; // consumed a record, more input waiting
+            // Same as in handshake(): a TLS 1.3 NewSessionTicket and the response often arrive in one TCP segment; mbedtls
+            // swallows both, handles the ticket and may report WANT_READ with the response record already buffered inside it.
+            // Waiting on the socket then would hang until the timeout.
+            if (r == MBEDTLS_ERR_SSL_WANT_READ && !impl_->starved) continue;
             return result::more;
         }
         if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return result::closed;
