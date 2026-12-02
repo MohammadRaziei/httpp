@@ -20,6 +20,15 @@
 
 namespace httpp {
 
+// A step on a request's way to the server, reported to request::on_trace() (ADR-0122).
+enum class trace_step {
+    resolved,        // the host name was looked up: detail is "host: address, address, ..."
+    connected,       // the TCP connection is open: detail is "address port N"
+    reused,          // an idle connection from the pool is used instead of a new one: detail is "host:port"
+    tls_established, // the TLS handshake is done: detail is "TLSv1.3, TLS_AES_128_GCM_SHA256" (version, cipher suite)
+    sending,         // the request is about to be written: detail is empty. Comes again if a retry or a redirect sends it anew
+};
+
 // Why a request produced no usable HTTP response (see response::error).
 enum class error_kind {
     none = 0,
@@ -521,6 +530,11 @@ public:
     // runs on the network thread, like the callbacks above: keep it short and do not call a blocking httpp request.
     HTTPP_API request& on_retry(std::function<void(const response& last, int retry_number, long delay_seconds)> notice) &;
     request on_retry(std::function<void(const response& last, int retry_number, long delay_seconds)> notice) && { on_retry(std::move(notice)); return std::move(*this); }
+    // Called for each step the request takes towards the server (trace_step), so a request that hangs can be told from one that is slow:
+    // `httpp curl -v` prints these as `* ...` lines. It runs on the network thread, like the callbacks above: keep it short and do not
+    // call a blocking httpp request. The `detail` view is valid during the call only.
+    HTTPP_API request& on_trace(std::function<void(trace_step step, std::string_view detail)> notice) &;
+    request on_trace(std::function<void(trace_step step, std::string_view detail)> notice) && { on_trace(std::move(notice)); return std::move(*this); }
 
     // Save the body of the final response to a file as it arrives, instead of into response::body (ADR-0097), like curl -o.
     // The file is opened when the final head is accepted, so a redirect, an answer that retry() sends again, an on_head()

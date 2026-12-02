@@ -10,8 +10,15 @@ such changes are listed under **Changed**).
 ### Changed
 
 - **`httpp curl` picks its proxy in one function (`choose_proxy`), outside the transfer (ADR-0121).** No change in behaviour.
+- **A timeout says which step it happened in (ADR-0122).** `error_message` is now `timed out while doing the TLS handshake` (also `resolving the host`,
+  `connecting`, `opening the proxy tunnel`, `negotiating with the SOCKS proxy`, `sending the request`, `waiting for the response`) and, for `max_time`,
+  `total time limit reached while <step>`; `httpp curl` prints it as `error: timed out after N ms with 0 bytes received (doing the TLS handshake)`.
+- **`httpp curl -v` prints the `> ` request lines when the request is about to be sent**, after the connection lines, not before the request starts.
 
 ### Added
+
+- **`request::on_trace()` and `httpp curl -v` connection lines (ADR-0122; C++ only).** Reports `resolved`, `connected`, `reused`, `tls_established` and
+  `sending` while a request goes to the server; `httpp curl -v` prints them as `* Resolved ...`, `* Connected to ...`, `* TLS handshake done (TLSv1.3, ...)`.
 
 - **A cookie jar on `client`, `async_client`, `request` and `download`, and `httpp.CookieJar` in Python (ADR-0121).** `cookie_jar(jar)` is now a setting of the `configurable` family, so one call on a client gives every call, every request made from it and every copy the same session. Python: `httpp.CookieJar()` with `load`, `save`, `clear`, `remove_expired`, `remove_session_cookies`, `cookies()` and `len()`; `Client(..., cookie_jar=jar)`, `AsyncClient(..., cookie_jar=jar)`, `Request(..., cookie_jar=jar)` / `.cookie_jar(jar)`, `Download.cookie_jar(jar)`, and the read-only `cookie_jar` of a client. `cookie_jar::remove_session_cookies()` is new.
 - **`httpp curl -j` (ADR-0121).** Ignores the session cookies of the `-b` files.

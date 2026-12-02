@@ -919,6 +919,18 @@ def test_curl_a_url_without_a_scheme_means_http(httpp_exe, echo_app):
     assert "> GET /text HTTP/1.1" in verbose.stderr
 
 
+def test_curl_v_shows_the_connection_steps_before_the_request(httpp_exe, echo_app):
+    with running(echo_app) as url:
+        r = run(httpp_exe, "curl", f"{url}/text", "-v")
+    assert r.returncode == 0, r.stderr
+    lines = r.stderr.splitlines()
+    connected = next(i for i, line in enumerate(lines) if line.startswith("* Connected to 127.0.0.1 port "))
+    request = lines.index("> GET /text HTTP/1.1")
+    answer = next(i for i, line in enumerate(lines) if line.startswith("< HTTP/1.1 200"))
+    assert any(line.startswith("* Resolved ") for line in lines[:connected])
+    assert connected < request < answer  # as curl: the connection first, then what is sent, then what comes back
+
+
 def test_curl_shows_an_endless_answer_as_it_arrives(httpp_exe):
     with endless_server() as host:
         proc = start(httpp_exe, "curl", host)  # no scheme, no -A: it must announce itself as curl to be answered at all
@@ -1052,9 +1064,49 @@ def test_curl_max_time_ends_an_endless_answer_that_never_stalls(httpp_exe):
         r = run(httpp_exe, "curl", host, "-m", "2")  # a frame every 10 ms: no single step is slow, only the total is
         elapsed = time.monotonic() - started
     assert r.returncode == 28 and "error:" in r.stderr
-    assert re.search(r"^error: timed out after \d+ ms with [1-9]\d* bytes received$", r.stderr.strip())
+    assert re.search(r"^error: timed out after \d+ ms with [1-9]\d* bytes received( \([a-z ]+\))?$", r.stderr.strip())
     assert r.stdout.startswith("frame\n")  # what arrived before the limit was shown
     assert 1.5 < elapsed < 6
+
+
+@contextmanager
+def silent_tcp_server():
+    """Accepts connections and never answers: what a firewall that drops a TLS handshake looks like from the client."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    held = []
+    stop = threading.Event()
+
+    def accept_forever():
+        listener.settimeout(0.1)
+        while not stop.is_set():
+            try:
+                held.append(listener.accept()[0])
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=accept_forever, daemon=True)
+    thread.start()
+    try:
+        yield listener.getsockname()[1]
+    finally:
+        stop.set()
+        thread.join()
+        for c in held:
+            c.close()
+        listener.close()
+
+
+def test_curl_timeout_says_which_step_it_was_in(httpp_exe):
+    # "0 bytes received" counts only the body, so it is the same for a dead lookup, a stuck handshake and a server that never answers.
+    with silent_tcp_server() as port:
+        tls = run(httpp_exe, "curl", "-k", "-m", "1", f"https://127.0.0.1:{port}/")
+        plain = run(httpp_exe, "curl", "-m", "1", f"http://127.0.0.1:{port}/")
+    assert tls.returncode == 28
+    assert re.search(r"^error: timed out after \d+ ms with 0 bytes received \(doing the TLS handshake\)$", tls.stderr.strip())
+    assert plain.returncode == 28
+    assert re.search(r"^error: timed out after \d+ ms with 0 bytes received \(waiting for the response\)$", plain.stderr.strip())
 
 
 def test_curl_repeated_d_joins_the_values_with_an_ampersand(httpp_exe, echo_app):

@@ -44,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <functional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -603,6 +604,21 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
     }
 
     if (code == 0) {
+        // -v: the request lines are shown when the request is about to be written (after the connection lines, as curl does), not
+        // before anything has happened; a lookup that fails never gets as far as "> GET".
+        std::function<void()> show_request;
+        bool request_shown = false;
+        const auto on_trace = [&](httpp::trace_step step, std::string_view detail) {
+            switch (step) {
+            case httpp::trace_step::resolved: std::cerr << "* Resolved " << detail << "\n"; break;
+            case httpp::trace_step::connected: std::cerr << "* Connected to " << detail << "\n"; break;
+            case httpp::trace_step::reused: std::cerr << "* Re-using the connection to " << detail << "\n"; break;
+            case httpp::trace_step::tls_established: std::cerr << "* TLS handshake done (" << detail << ")\n"; break;
+            case httpp::trace_step::sending:
+                if (show_request && !request_shown) { request_shown = true; show_request(); } // later hops (redirects, retries) are not shown again
+                break;
+            }
+        };
         if (a.verbose && !malformed) {
             std::string path = url; // shown as typed when it does not parse; the request then fails below
             try {
@@ -613,9 +629,11 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
             } catch (const std::exception&) {
             }
             if (proxy) std::cerr << "* Uses proxy " << httpp::url_scheme(*proxy) << "://" << httpp::url_host(*proxy) << ":" << proxy->effective_port() << "\n"; // without the login
-            std::cerr << "> " << effective << " " << path << " HTTP/1.1\n";
-            for (const auto& [name, value] : plan.sent) std::cerr << "> " << name << ": " << value << "\n";
-            std::cerr << ">" << std::endl;
+            show_request = [&, path] {
+                std::cerr << "> " << effective << " " << path << " HTTP/1.1\n";
+                for (const auto& [name, value] : plan.sent) std::cerr << "> " << name << ": " << value << "\n";
+                std::cerr << ">" << std::endl;
+            };
         }
 
         // The answer is written as it arrives (ADR-0077): an endless one shows up at once, a big one never sits in
@@ -669,6 +687,7 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
             httpp::request req(url);
             fill(req);
             req.on_head(on_head);
+            if (a.verbose && !malformed) req.on_trace(on_trace);
             if (to_file) {
                 if (name_from_answer) req.save_in(a.output_dir).overwrite(false); // -J: the server's name, never over a file that is there
                 else req.save_to(target);
@@ -697,6 +716,11 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
             if (res.error == httpp::error_kind::timeout) {
                 // As curl does: how long it ran and how much arrived, which tells a dead server from a slow endless one.
                 error_text += " after " + std::to_string(res.elapsed_ms) + " ms with " + std::to_string(res.bytes_received) + " bytes received";
+                // The engine says what it was doing ("... while doing the TLS handshake"): curl gives no such hint, and "0 bytes
+                // received" alone cannot tell a dead lookup from a stuck handshake (only the body is counted).
+                constexpr std::string_view while_ = " while ";
+                if (const auto at = res.error_message.find(while_); at != std::string::npos)
+                    error_text += " (" + res.error_message.substr(at + while_.size()) + ")";
             } else if (!res.error_message.empty() && res.error_message != error_text) {
                 error_text += " (" + res.error_message + ")";
             }

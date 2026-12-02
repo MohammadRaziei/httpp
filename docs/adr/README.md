@@ -84,6 +84,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0119](0119-curl-lookup-exit-code-and-data-binary.md) | `httpp curl` exits 6 for a failed lookup (`error_kind::resolve`) and gets `--data-binary` | implemented |
 | [0120](0120-cookie-jar.md) | A cookie jar (`httpp::cookie_jar`) with the Netscape file format as a separate module; `httpp curl -b` and `-c` | implemented |
 | [0121](0121-cookie-jar-on-clients-and-in-python.md) | The cookie jar is a setting of `configurable` (client, async_client, request, download) and `httpp.CookieJar` in Python; `httpp curl -j`; `choose_proxy` | implemented |
+| [0122](0122-request-trace-and-timeout-step.md) | `request::on_trace()`; a timeout's message names the step it happened in; `httpp curl -v` prints the connection steps | implemented |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet

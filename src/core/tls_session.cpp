@@ -242,6 +242,23 @@ void tls_session::feed(const char* data, std::size_t n) { impl_->in.append(data,
 
 std::string tls_session::take_output() { std::string s; s.swap(impl_->out); return s; }
 
+std::string tls_session::description() const {
+    if (!impl_) return {};
+    const char* version = mbedtls_ssl_get_version(&impl_->ssl);
+    const char* suite = mbedtls_ssl_get_ciphersuite(&impl_->ssl);
+    std::string out = version ? version : "";
+    if (suite) {
+        // mbedtls spells it "TLS1-3-AES-128-GCM-SHA256" and "TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256"; the registered names (and curl) use
+        // underscores and no "1-3".
+        std::string name(suite);
+        std::replace(name.begin(), name.end(), '-', '_');
+        if (name.compare(0, 7, "TLS1_3_") == 0) name.replace(0, 7, "TLS_");
+        if (!out.empty()) out += ", ";
+        out += name;
+    }
+    return out;
+}
+
 tls_session::result tls_session::handshake() {
     if (impl_->ready) return result::ok;
     for (int internal_wants = 0;;) {

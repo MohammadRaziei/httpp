@@ -23,7 +23,9 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 using httpp::detail::async_http;
 using httpp::detail::async_job;
@@ -270,3 +272,48 @@ UTEST(async_https, truncated_response_over_tls_is_a_connection_error) {
     ASSERT_EQ(0, r.status);
     ASSERT_TRUE(r.error == httpp::error_kind::connection);
 }
+
+// on_trace (ADR-0122): the steps of a request towards the server, in order, so that a hang can be placed.
+UTEST(async_https, on_trace_reports_resolve_connect_tls_and_send_in_order) {
+    using httpp::trace_step;
+    tls_server srv(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return ok_response("traced"); });
+    async_http eng;
+    auto j = https_job(srv.port(), write_pem(testcerts::good_cert, "good"));
+    std::mutex mu;
+    std::vector<std::pair<trace_step, std::string>> steps;
+    j.on_trace = [&](trace_step step, std::string_view detail) {
+        std::lock_guard<std::mutex> lk(mu);
+        steps.emplace_back(step, std::string(detail));
+    };
+    auto f = run(eng, std::move(j));
+    ASSERT_TRUE(ready(f));
+    ASSERT_EQ(200, f.get().status);
+    std::lock_guard<std::mutex> lk(mu);
+    ASSERT_EQ(4u, steps.size());
+    ASSERT_TRUE(steps[0].first == trace_step::resolved);
+    ASSERT_TRUE(steps[0].second.rfind("127.0.0.1: 127.0.0.1", 0) == 0);
+    ASSERT_TRUE(steps[1].first == trace_step::connected);
+    const std::string expected = "127.0.0.1 port " + std::to_string(srv.port());
+    ASSERT_STREQ(expected.c_str(), steps[1].second.c_str());
+    ASSERT_TRUE(steps[2].first == trace_step::tls_established);
+    ASSERT_TRUE(steps[2].second.rfind("TLSv1.", 0) == 0); // "TLSv1.3, TLS_AES_..."
+    ASSERT_TRUE(steps[2].second.find("TLS_") != std::string::npos);
+    ASSERT_TRUE(steps[3].first == trace_step::sending);
+}
+
+// A timeout names the step it happened in (the CLI prints it): here the server accepts and never speaks, so the handshake never ends.
+UTEST(async_https, a_timeout_says_it_happened_in_the_tls_handshake) {
+    asio::io_context io;
+    tcp::acceptor silent(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    const int port = silent.local_endpoint().port(); // the kernel completes the connection; nobody ever reads or writes
+    async_http eng;
+    auto j = https_job(port, "");
+    j.verify = false;
+    j.timeout_sec = 0.5;
+    auto f = run(eng, std::move(j));
+    ASSERT_TRUE(ready(f));
+    auto r = f.get();
+    ASSERT_TRUE(r.error == httpp::error_kind::timeout);
+    ASSERT_STREQ("timed out while doing the TLS handshake", r.error_message.c_str());
+}
+

@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -94,6 +95,7 @@ struct async_job {
     // The body read from a source while it is written (a request with a file), instead of `body`, which stays empty. The Content-Length is the
     // source's length. The job should run on download_async_http(): reading a file blocks the loop thread for a moment.
     std::shared_ptr<const body_source> source;
+    std::function<void(trace_step, std::string_view)> on_trace; // optional: runs on the loop thread at each step towards the server
     double timeout_sec = 0;             // seconds per step (resolve, connect, write, each read); 0 = none
     std::chrono::steady_clock::time_point deadline{}; // the whole request must end by then (error_kind::timeout); epoch = no limit
     double connect_timeout_sec = 0;     // resolve, connect, proxy and TLS handshake instead of timeout_sec; 0 = timeout_sec

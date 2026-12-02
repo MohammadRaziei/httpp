@@ -295,6 +295,7 @@ async_job make_job(const request_spec& s) {
     if (!has_header(s.headers, "User-Agent")) j.headers.emplace_back("User-Agent", "httpp");
     if (s.auto_compression && !has_header(s.headers, "Accept-Encoding")) j.headers.emplace_back("Accept-Encoding", default_accept_encoding);
     j.auto_decode = s.auto_compression;
+    j.on_trace = s.on_trace;
     if (method_has_body(s.method)) {
         j.body = s.body;
         j.source = s.source;

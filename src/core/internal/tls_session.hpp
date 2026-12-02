@@ -46,6 +46,8 @@ public:
     result read(std::string& plain); // appends decrypted bytes: ok = got some, call again
     void close_notify();             // queues the close_notify alert (best effort); then take_output()
     const std::string& error() const { return error_; }
+    // "TLSv1.3, TLS_AES_128_GCM_SHA256": the protocol version and cipher suite in use. Meaningful once handshake() has returned ok.
+    std::string description() const;
 
 private:
     struct impl;

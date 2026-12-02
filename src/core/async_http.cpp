@@ -142,6 +142,9 @@ struct async_http::impl {
         bool reused = false;
         bool closed = false;
         double timeout = 0; // seconds
+        std::function<void(trace_step, std::string_view)> trace; // the current exchange's on_trace (cleared when it ends)
+        void note(trace_step step, std::string_view detail) const { if (trace) trace(step, detail); }
+        const char* phase = ""; // what the connection is doing, for a timeout's message: "timed out while <phase>" (a string literal)
         std::string rbuf = std::string(16384, '\0');
         std::string wire;               // ciphertext (or plain bytes) being written
         std::string head;               // proxy CONNECT response head
@@ -160,7 +163,7 @@ struct async_http::impl {
             timer.expires_after(seconds_to_ms(timeout));
             timer.async_wait([self = shared_from_this(), gen](std::error_code ec) {
                 if (ec || gen != self->armed || self->closed) return;
-                self->fail(error_kind::timeout, "timed out");
+                self->fail(error_kind::timeout, *self->phase ? std::string("timed out while ") + self->phase : std::string("timed out"));
             });
         }
         // Releases the callback of the operation in flight without calling it. The callback holds the exchange that owns this
@@ -209,21 +212,30 @@ struct async_http::impl {
                 tls = std::make_unique<tls_session>(std::move(ctx), std::string(urlparser::bare_host(job.host)));
                 if (!tls->ok()) { pending = std::move(cb); return fail(error_kind::tls, tls->error()); }
             }
+            trace = job.on_trace;
             begin(job.connect_timeout_sec > 0 ? job.connect_timeout_sec : job.timeout_sec, std::move(cb));
             // job.host and job.proxy_host are URL authority text and keep an IPv6 literal's brackets ("[::1]"), which a resolver does not know
             const std::string host(urlparser::bare_host(via_proxy ? job.proxy_host : job.host));
             const int port = via_proxy ? job.proxy_port : job.port;
+            phase = "resolving the host";
             resolver.async_resolve(host, std::to_string(port),
-                [self = shared_from_this(), job_host = job.host, job_port = job.port, via_proxy, tunnel = via_proxy && !socks && job.tls,
+                [self = shared_from_this(), job_host = job.host, job_proxy_host = job.proxy_host, job_port = job.port, via_proxy, tunnel = via_proxy && !socks && job.tls,
                  auth = job.proxy_authorization, socks, remote_dns = job.proxy_type == proxy_kind::socks5h,
                  user = job.proxy_user, pass = job.proxy_password](std::error_code ec, tcp::resolver::results_type eps) {
                     if (self->closed) return;
                     if (ec) return self->fail(error_kind::resolve, "cannot resolve host: " + ec.message());
+                    self->phase = "connecting";
+                    if (self->trace) {
+                        std::string found;
+                        for (const auto& e : eps) found += (found.empty() ? "" : ", ") + e.endpoint().address().to_string();
+                        self->note(trace_step::resolved, std::string(urlparser::bare_host(via_proxy ? job_proxy_host : job_host)) + ": " + found);
+                    }
                     self->arm();
                     asio::async_connect(self->sock, eps,
-                        [self, job_host, job_port, via_proxy, tunnel, auth, socks, remote_dns, user, pass](std::error_code ec2, const tcp::endpoint&) {
+                        [self, job_host, job_port, via_proxy, tunnel, auth, socks, remote_dns, user, pass](std::error_code ec2, const tcp::endpoint& ep) {
                             if (self->closed) return;
                             if (ec2) return self->fail(error_kind::connection, (via_proxy ? "cannot connect to the proxy: " : "cannot connect: ") + ec2.message());
+                            if (self->trace) self->note(trace_step::connected, ep.address().to_string() + " port " + std::to_string(ep.port()));
                             if (socks) return self->socks_handshake(job_host, job_port, remote_dns, user, pass);
                             if (tunnel) return self->open_tunnel(job_host, job_port, auth);
                             self->after_tcp();
@@ -253,6 +265,7 @@ struct async_http::impl {
 
         void socks_handshake(const std::string& host, int port, bool remote_dns, const std::string& user, const std::string& pass) {
             const bool auth = !user.empty() || !pass.empty();
+            phase = "negotiating with the SOCKS proxy";
             socks_write(auth ? std::string("\x05\x02\x00\x02", 4) : std::string("\x05\x01\x00", 3),
                 [self = shared_from_this(), host, port, remote_dns, user, pass, auth] {
                     self->socks_read(2, [self, host, port, remote_dns, user, pass, auth](std::string r) {
@@ -334,6 +347,7 @@ struct async_http::impl {
 
         void open_tunnel(const std::string& host, int port, const std::string& auth) {
             const std::string authority = host + ":" + std::to_string(port);
+            phase = "opening the proxy tunnel";
             std::string req = "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n";
             if (!auth.empty()) req += "Proxy-Authorization: " + auth + "\r\n";
             req += "\r\n";
@@ -371,6 +385,7 @@ struct async_http::impl {
 
         void after_tcp() {
             if (!tls) return finish(io_result{});
+            phase = "doing the TLS handshake";
             tls_pump_handshake();
         }
 
@@ -380,6 +395,7 @@ struct async_http::impl {
             if (r == tls_session::result::failed) return fail(error_kind::tls, tls->error());
             if (r == tls_session::result::ok) {
                 tls_ready = true;
+                if (trace) note(trace_step::tls_established, tls->description());
                 return flush_then([self = shared_from_this()] { self->finish(io_result{}); });
             }
             flush_then([self = shared_from_this()] {
@@ -416,6 +432,7 @@ struct async_http::impl {
         // ---- write ----
         void write(std::string data, double timeout_sec, std::function<void(io_result)> cb) {
             begin(timeout_sec, std::move(cb));
+            phase = "sending the request";
             if (!tls) {
                 wire = std::move(data);
                 return asio::async_write(sock, asio::buffer(wire), [self = shared_from_this()](std::error_code ec, std::size_t) {
@@ -431,6 +448,7 @@ struct async_http::impl {
         // ---- read: the next chunk of plaintext, or eof ----
         void read(double timeout_sec, std::function<void(io_result)> cb) {
             begin(timeout_sec, std::move(cb));
+            phase = "waiting for the response";
             if (!tls) {
                 return read_wire([self = shared_from_this()](const std::string& bytes) {
                     io_result r;
@@ -629,19 +647,27 @@ struct async_http::impl {
         }
         void complete() {
             finished = true;
+            if (conn) conn->trace = nullptr; // a pooled connection must not keep calling this request's callback
             total.cancel(); // releases the handler, which holds this exchange
             auto self = shared_from_this();
             owner.live.erase(self);
             if (done) { auto d = std::move(done); d(std::move(res)); }
         }
 
+        // The total limit (--max-time) ends the request wherever it stands; say where, so a timeout is not just "0 bytes received".
+        std::string total_limit_message() const {
+            std::string m = "total time limit reached";
+            if (conn && *conn->phase) { m += " while "; m += conn->phase; }
+            return m;
+        }
+
         void start() {
             if (job.deadline != std::chrono::steady_clock::time_point{}) {
-                if (std::chrono::steady_clock::now() >= job.deadline) return fail(error_kind::timeout, "total time limit reached");
+                if (std::chrono::steady_clock::now() >= job.deadline) return fail(error_kind::timeout, total_limit_message());
                 total.expires_at(job.deadline);
                 total.async_wait([self = shared_from_this()](std::error_code ec) {
                     if (ec || self->finished) return;
-                    self->fail(error_kind::timeout, "total time limit reached");
+                    self->fail(error_kind::timeout, self->total_limit_message());
                 });
             }
             if (!clean(job.method, false) || !clean(job.target, false) || !clean(job.host, false) ||
@@ -683,6 +709,8 @@ struct async_http::impl {
                 if (auto c = owner.take_idle(key)) {
                     conn = std::move(c);
                     conn->reused = true;
+                    conn->trace = job.on_trace;
+                    conn->note(trace_step::reused, job.host + ":" + std::to_string(job.port));
                     return send();
                 }
             }
@@ -760,6 +788,7 @@ struct async_http::impl {
         }
 
         void send() {
+            if (job.on_trace) job.on_trace(trace_step::sending, std::string_view());
             if (job.source) return send_source();
             conn->write(out, job.timeout_sec, [self = shared_from_this()](io_result r) {
                 if (self->finished) return;

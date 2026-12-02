@@ -167,6 +167,7 @@ struct request::impl {
     std::function<bool(std::string_view)> on_piece; // on_body(): streams the final body (ADR-0077)
     std::function<bool(const response&)> on_head_fn;
     std::function<void(const response&, int, long)> on_retry_fn; // on_retry() (ADR-0097)
+    std::function<void(trace_step, std::string_view)> on_trace_fn; // on_trace() (ADR-0122)
     // save_to() / save_in() (ADR-0097)
     std::optional<path> save_file;   // save_to(): this file
     std::optional<path> save_folder; // save_in(): the folder, the name comes from the answer
@@ -280,6 +281,7 @@ struct request::impl {
             out.sink = std::move(sink);
         }
         out.on_retry = on_retry_fn;
+        out.on_trace = on_trace_fn;
         return true;
     }
 };
@@ -313,6 +315,7 @@ request request::clone() const {
     to.on_piece = from.on_piece;
     to.on_head_fn = from.on_head_fn;
     to.on_retry_fn = from.on_retry_fn;
+    to.on_trace_fn = from.on_trace_fn;
     to.save_file = from.save_file;
     to.save_folder = from.save_folder;
     to.make_dirs = from.make_dirs;
@@ -409,6 +412,11 @@ request& request::on_head(std::function<bool(const response& head)> head) & {
     impl_->on_head_fn = std::move(head);
     return *this;
 }
+request& request::on_trace(std::function<void(trace_step step, std::string_view detail)> notice) & {
+    impl_->on_trace_fn = std::move(notice);
+    return *this;
+}
+
 request& request::on_retry(std::function<void(const response& last, int retry_number, long delay_seconds)> notice) & {
     impl_->on_retry_fn = std::move(notice);
     return *this;
