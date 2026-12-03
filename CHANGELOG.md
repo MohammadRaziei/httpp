@@ -7,6 +7,8 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-03
+
 ### Changed
 
 - **`httpp curl` picks its proxy in one function (`choose_proxy`), outside the transfer (ADR-0121).** No change in behaviour.
@@ -37,6 +39,14 @@ such changes are listed under **Changed**).
 
 - **A failed host lookup is its own error: `error_kind::resolve`, `"resolve"` in Python (ADR-0119).** It used to be `connection`, so `httpp curl` exited 7 where curl exits 6. The command now exits 6 and says "host lookup failed". Code that tests for `connection` after an unknown host must also accept `resolve`; the numbers of the kinds after `connection` move by one. `retry_connrefused` does not retry a failed lookup (it did before, because it was `connection`), as curl's `--retry-connrefused` does not. A failed lookup of a proxy's own host name is `resolve` too, where curl exits 5.
 - **README: the free-threaded section now has a measured number** (a CPU-bound `def` handler, about 71k requests per second on 3.14t against about 24k on 3.14 with the GIL, one machine, three rounds). The classifier still says "Unstable".
+
+### Fixed
+
+- **An HTTPS request no longer ends in `timed out ... with 0 bytes received` against a TLS 1.3 server that sends a session ticket with its answer.** Seen with
+  `https://httpbin.org/get` (an AWS load balancer), which answered plain HTTP normally. `tls_session::read()` and `handshake()` took every `WANT_READ` from mbedtls
+  as "wait for the socket", although mbedtls also returns it by itself after it has taken a record (a NewSessionTicket, or a non-fatal alert) off its input, with
+  more records still to be read. They now wait only when the input really ran dry. The exact failing sequence was not reproduced outside that setup;
+  `tests/cpp/test_tls_session.cpp` checks that the plaintext comes out whatever way the ciphertext is cut.
 
 ## [0.10.0] - 2026-11-30
 
