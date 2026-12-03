@@ -11,7 +11,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "httpp"
 dynamic = ["version"]
-description = "A Cython project with scikit-build"
+description = "A lightweight HTTP client and server for Python and C++: one pip install, no system dependencies"
 authors = [
     {name = "Mohammad Raziei", email = "mohammadraziei1375@gmail.com"},
 ]
@@ -21,15 +21,25 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading :: 1 - Unstable",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
 ]
-requires-python = ">=3.8"
+# The wheels start at cp39 (abi3, see [tool.scikit-build.wheel] py-api below); a source build needs a CPython of at least that.
+requires-python = ">=3.9"
 dependencies = []
 
 [project.scripts]
@@ -48,9 +58,6 @@ test = [
 "Bug Tracker" = "https://github.com/MohammadRaziei/httpp/issues"
 "Document" = "https://MohammadRaziei.github.io/httpp"
 
-
-[tool.setuptools.package-dir]
-httpp = "src/bindings/python/httpp"
 
 [tool.scikit-build.cmake]
 version = ">=3.21"

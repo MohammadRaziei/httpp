@@ -81,7 +81,7 @@ if(DEFINED SKBUILD)
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/httpp/
         DESTINATION httpp
         COMPONENT httpp_wheel
-        FILES_MATCHING PATTERN "*.py"
+        FILES_MATCHING PATTERN "*.py" PATTERN "*.pyi" PATTERN "py.typed"  # the type stubs of the compiled modules, and the marker (PEP 561)
     )
     # The `httpp` command (ADR-0041): a module next to the package, not in it, so starting it does not import the package.
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/httpp_cli.py

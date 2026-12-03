@@ -13,10 +13,16 @@ such changes are listed under **Changed**).
 - **A timeout says which step it happened in (ADR-0122).** `error_message` is now `timed out while doing the TLS handshake` (also `resolving the host`,
   `connecting`, `opening the proxy tunnel`, `negotiating with the SOCKS proxy`, `sending the request`, `waiting for the response`) and, for `max_time`,
   `total time limit reached while <step>`; `httpp curl` prints it as `error: timed out after N ms with 0 bytes received (doing the TLS handshake)`.
+- **Package metadata matches the wheels (ADR-0123).** `requires-python >= 3.9` (the wheels start at cp39; the README badge said 3.8), classifiers for 3.9 to 3.15,
+  a real description instead of the template's, and the unused `[tool.setuptools.package-dir]` table removed.
 - **`httpp curl -v` prints the `> ` request lines when the request is about to be sent**, after the connection lines, not before the request starts.
 
 ### Added
 
+- **Type stubs and `py.typed` (ADR-0123).** `httpp.Client`, `Request`, `Response`, `Download`, `AsyncClient`, `URL`, `CookieJar` and the errors now have
+  signatures for type checkers; `tests/python/test_typing.py` keeps the `.pyi` files equal to the compiled modules (`mypy.stubtest`).
+- **Linux aarch64 wheels (manylinux_2_28 and musllinux_1_2).** Built on native Arm runners (`ubuntu-24.04-arm`); every wheel is imported once by cibuildwheel.
+  PyPy is not supported, which the README now says.
 - **`request::on_trace()` and `httpp curl -v` connection lines (ADR-0122; C++ only).** Reports `resolved`, `connected`, `reused`, `tls_established` and
   `sending` while a request goes to the server; `httpp curl -v` prints them as `* Resolved ...`, `* Connected to ...`, `* TLS handshake done (TLSv1.3, ...)`.
 

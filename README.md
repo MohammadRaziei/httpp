@@ -8,7 +8,7 @@
 **A lightweight HTTP client and server for Python and C++: one `pip install`, no system dependencies.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
-[![Python 3.8+](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org/)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9+-blue.svg)](https://www.python.org/)
 [![C++17](https://img.shields.io/badge/C++-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 [![CMake 3.21+](https://img.shields.io/badge/CMake-3.21+-blue.svg)](https://cmake.org/)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#status)
@@ -77,7 +77,7 @@ installed system-wide (no `apt`, `brew` or `choco`).
 pip install httpp
 ```
 
-Requires Python 3.8 or newer. Building the C++ side on its own needs CMake 3.21+ and a C++17 compiler
+Requires Python 3.9 or newer. Building the C++ side on its own needs CMake 3.21+ and a C++17 compiler
 (see [Build from source](#build-from-source)).
 
 ## Python
@@ -709,6 +709,10 @@ httpp is **alpha**: the API can still change between minor versions. Current lim
   keeps running until it finishes.
 - Platforms: Linux, macOS and Windows are built and tested in CI (the C++ tests and the wheels, on every push to master); the
   author works on Linux, so a problem that shows only on the other two is likely to be found there first.
+- Wheels: Linux x86_64 and aarch64 (manylinux_2_28 and musllinux_1_2 each), macOS universal2, and Windows x86 and x64, all for CPython.
+  The aarch64 wheels are built on native Arm runners and only smoke-tested (`import httpp`); the C++ tests do not run on Arm.
+  PyPy is not supported: the extension is built against CPython's stable ABI (and, for free-threaded builds, its version-specific ABI).
+  On any other platform pip builds from the source distribution, which needs CMake and Cython.
 - cpp-httplib is no longer used: the server, the client (blocking and async) and downloads all run on our own
   engines (Asio + llhttp + mbedTLS).
 - `httpp curl` is a subset of curl (no `-G`, `-b`, `-C`, `-r`, `--http2`); there is no libcurl-style C API.
