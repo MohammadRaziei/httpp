@@ -86,6 +86,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0121](0121-cookie-jar-on-clients-and-in-python.md) | The cookie jar is a setting of `configurable` (client, async_client, request, download) and `httpp.CookieJar` in Python; `httpp curl -j`; `choose_proxy` | implemented |
 | [0122](0122-request-trace-and-timeout-step.md) | `request::on_trace()`; a timeout's message names the step it happened in; `httpp curl -v` prints the connection steps | implemented |
 | [0123](0123-type-stubs.md) | Type stubs (`.pyi`, `py.typed`) written by hand and checked with `mypy.stubtest`; package metadata matches the wheels | implemented |
+| [0124](0124-curl-get-urlencode-range-filesize.md) | `httpp curl` `-G`, `--data-urlencode`, `-r`, `--max-filesize`, `--url`, `-N` | implemented |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -96,7 +97,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0122** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0125** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

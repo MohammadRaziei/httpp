@@ -1641,3 +1641,92 @@ def test_a_port_outside_0_to_65535_is_a_usage_error(httpp_exe):
     for port in ("-1", "65536"):
         assert run(httpp_exe, "server", "--port", port).returncode == 2
         assert run(httpp_exe, "browse", "--port", port).returncode == 2
+
+
+# --- curl: -G, --data-urlencode, -r, --max-filesize, --url, -N (ADR-0124) -------------------------
+
+@pytest.fixture
+def probe_app():
+    app = Server(openapi_url=None)
+
+    @app.route("/probe", ("GET", "POST"))
+    def probe(request):
+        return json.dumps({"method": request.method, "query": request.query, "body": request.body.decode(), "range": request.headers.get("range")})
+
+    @app.get("/text")
+    def text():
+        return "plain body"
+
+    @app.get("/big")
+    def big():
+        return "x" * 5000
+
+    return app
+
+
+def test_curl_G_moves_the_data_into_the_query_string(httpp_exe, probe_app):
+    with running(probe_app) as url:
+        r = run(httpp_exe, "curl", f"{url}/probe", "-G", "-d", "a=1", "--data-urlencode", "b=x y&z")
+        existing = run(httpp_exe, "curl", f"{url}/probe?k=v", "--get", "-d", "a=1")
+        nothing = run(httpp_exe, "curl", f"{url}/probe", "-G")
+    seen = json.loads(r.stdout)
+    assert (seen["method"], seen["body"], seen["query"]) == ("GET", "", {"a": "1", "b": "x y&z"})  # the request has no body and stays a GET
+    assert json.loads(existing.stdout)["query"] == {"k": "v", "a": "1"}  # added to the query the URL has
+    assert json.loads(nothing.stdout)["query"] == {}
+
+
+def test_curl_data_urlencode_encodes_the_content_and_joins_in_order(httpp_exe, probe_app, tmp_path):
+    (tmp_path / "note.txt").write_text("line1\nline2")
+    with running(probe_app) as url:
+        def body(*args):
+            r = run(httpp_exe, "curl", f"{url}/probe", *args)
+            assert r.returncode == 0
+            return json.loads(r.stdout)["body"]
+
+        assert body("--data-urlencode", "x y") == "x%20y"
+        assert body("--data-urlencode", "=a b") == "a%20b"
+        assert body("--data-urlencode", "n=a b") == "n=a%20b"
+        assert body("--data-urlencode", f"@{tmp_path / 'note.txt'}") == "line1%0Aline2"
+        assert body("--data-urlencode", f"n@{tmp_path / 'note.txt'}") == "n=line1%0Aline2"
+        assert body("-d", "a=1", "--data-urlencode", "b=2 3", "--data-binary", "c=4") == "a=1&b=2%203&c=4"  # the order of the command line
+        missing = run(httpp_exe, "curl", f"{url}/probe", "--data-urlencode", f"n@{tmp_path / 'absent'}")
+    assert missing.returncode == 26 and "cannot read" in missing.stderr
+
+
+def test_curl_data_urlencode_cannot_go_with_upload_json_or_form(httpp_exe, tmp_path):
+    (tmp_path / "f.txt").write_text("x")
+    for other in (["-T", str(tmp_path / "f.txt")], ["--json", "{}"], ["-F", "a=b"]):
+        r = run(httpp_exe, "curl", "http://127.0.0.1:1/", "--data-urlencode", "a=b", *other)
+        assert r.returncode == 1 and "--data-urlencode" in r.stderr
+
+
+def test_curl_r_sends_a_range_header_and_an_explicit_header_wins(httpp_exe, probe_app):
+    with running(probe_app) as url:
+        r = run(httpp_exe, "curl", f"{url}/probe", "-r", "0-9")
+        long_form = run(httpp_exe, "curl", f"{url}/probe", "--range", "100-")
+        own = run(httpp_exe, "curl", f"{url}/probe", "-r", "0-9", "-H", "Range: bytes=5-")
+    assert json.loads(r.stdout)["range"] == "bytes=0-9"
+    assert json.loads(long_form.stdout)["range"] == "bytes=100-"
+    assert json.loads(own.stdout)["range"] == "bytes=5-"
+
+
+def test_curl_max_filesize_refuses_a_bigger_answer_with_63(httpp_exe, probe_app, tmp_path):
+    with running(probe_app) as url:
+        small = run(httpp_exe, "curl", f"{url}/big", "--max-filesize", "100")
+        in_k = run(httpp_exe, "curl", f"{url}/big", "--max-filesize", "4K")  # 4 * 1024 = 4096 < 5000
+        enough = run(httpp_exe, "curl", f"{url}/big", "--max-filesize", "10K")
+        to_file = run(httpp_exe, "curl", f"{url}/big", "--max-filesize", "100", "-o", str(tmp_path / "out.bin"))
+        unused = run(httpp_exe, "curl", f"{url}/big")
+    assert small.returncode == 63 and small.stdout == "" and "Maximum file size exceeded" in small.stderr
+    assert in_k.returncode == 63
+    assert enough.returncode == 0 and enough.stdout == "x" * 5000
+    assert to_file.returncode == 63
+    assert unused.returncode == 0 and len(unused.stdout) == 5000
+
+
+def test_curl_url_option_and_N_are_accepted(httpp_exe, probe_app):
+    with running(probe_app) as url:
+        only = run(httpp_exe, "curl", "--url", f"{url}/text")
+        both = run(httpp_exe, "curl", f"{url}/text", "--url", f"{url}/text", "-N")
+    assert only.returncode == 0 and only.stdout == "plain body"
+    assert both.returncode == 0 and both.stdout == "plain bodyplain body"  # the argument first, then the --url

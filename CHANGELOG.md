@@ -7,6 +7,12 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- **`httpp curl` takes `-G/--get`, `--data-urlencode`, `-r/--range`, `--max-filesize`, `--url` and `-N` (ADR-0124).** `-G` puts the data in the query
+  string (with liburlparser's `append_query`: the `liburlparser` submodule must be at a commit that has it); `--data-urlencode` has curl's five
+  forms and is joined with `-d` in command-line order; `--max-filesize` fails with exit code 63.
+
 ## [0.10.1] - 2026-12-03
 
 ### Changed
