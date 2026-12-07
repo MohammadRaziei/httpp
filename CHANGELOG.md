@@ -7,6 +7,11 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Removed
+
+- **`httpp::encode_component` and `httpp::decode_component` (C++), ADR-0125.** Use `urlparser::percent_codec::encode` and `decode`: same results, the hand-written
+  copy of the codec is gone. Python's `URL.encode_component` and `URL.decode_component` are unchanged.
+
 ### Added
 
 - **`httpp curl` takes `-G/--get`, `--data-urlencode`, `-r/--range`, `--max-filesize`, `--url` and `-N` (ADR-0124).** `-G` puts the data in the query

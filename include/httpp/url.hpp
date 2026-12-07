@@ -64,13 +64,12 @@ inline std::string url_filename(const url& u) {
     return name;
 }
 
-// --- percent-encoding (same names as Python's httpp.URL static methods) ---
+// --- query building ---
 
-// Percent-encode one URL component (RFC 3986: everything except letters, digits and "-._~"
-// becomes %XX; a space becomes %20). `build_query` joins encoded pairs as "a=1&b=x%20y".
-HTTPP_API std::string encode_component(const std::string& text);
+// Percent coding of one component is liburlparser's `urlparser::percent_codec::encode` and `decode` (RFC 3986: everything except
+// letters, digits and "-._~" becomes %XX, a space becomes %20; "+" stays "+" when decoding). httpp has no copy of it.
+// `build_query` joins encoded pairs as "a=1&b=x%20y".
 HTTPP_API std::string build_query(const std::vector<std::pair<std::string, std::string>>& params);
-HTTPP_API std::string decode_component(const std::string& text); // %XX -> byte; "+" stays "+"
 
 // --- Public Suffix List ---
 

@@ -203,12 +203,10 @@ UTEST(httpp_client_async, async_client_pools_connections_and_overlaps_requests) 
     ASSERT_GE(peak.load(), 2); // and requests really did overlap
 }
 
-UTEST(httpp_url, encode_decode_and_build_query) {
-    ASSERT_STREQ("a%20b%26c", httpp::encode_component("a b&c").c_str());
-    ASSERT_STREQ("-._~", httpp::encode_component("-._~").c_str());
-    ASSERT_STREQ("a b&c", httpp::decode_component("a%20b%26c").c_str());
-    ASSERT_STREQ("%zz", httpp::decode_component("%zz").c_str());
+UTEST(httpp_url, build_query_joins_encoded_pairs) {
     ASSERT_STREQ("a=1&b=x%20y", httpp::build_query({{"a", "1"}, {"b", "x y"}}).c_str());
+    ASSERT_STREQ("k%26=%3D", httpp::build_query({{"k&", "="}}).c_str()); // names and values are both encoded
+    ASSERT_STREQ("", httpp::build_query({}).c_str());
 }
 
 UTEST(httpp_client_session, a_session_setting_is_read_back_with_the_same_name_and_no_argument) {

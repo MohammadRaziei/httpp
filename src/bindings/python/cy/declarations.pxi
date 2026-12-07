@@ -393,8 +393,8 @@ cdef extern from "httpp/url.hpp" namespace "httpp":
     string cpp_url_path "httpp::url_path"(const cpp_url& u) except +
     string cpp_url_query "httpp::url_query"(const cpp_url& u) except +
     string cpp_url_filename "httpp::url_filename"(const cpp_url& u) except +
-    string cpp_encode_component "httpp::encode_component"(const string& text) except +
-    string cpp_decode_component "httpp::decode_component"(const string& text) except +
+    string cpp_encode_component "urlparser::percent_codec::encode"(const string& text) except +
+    string cpp_decode_component "urlparser::percent_codec::decode"(const string& text) except +
     string cpp_build_query "httpp::build_query"(const vector[pair[string, string]]& params) except +
     void cpp_fetch_public_suffix_list "httpp::fetch_public_suffix_list"(const string& source, long timeout_seconds) except + nogil
 
