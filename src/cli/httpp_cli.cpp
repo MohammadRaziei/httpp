@@ -53,15 +53,11 @@
 #ifdef _WIN32
 #  include <fcntl.h>
 #  include <io.h>
-#  include <process.h>
 #  include <sys/stat.h>
 #  include <windows.h>
 #else
 #  include <sys/stat.h>
 #  include <unistd.h>
-#  ifdef __APPLE__
-#    include <mach-o/dyld.h>
-#  endif
 #endif
 
 namespace {
@@ -1021,123 +1017,20 @@ int cmd_curl(const curl_args& a) {
     return first_failure;
 }
 
-// --- `httpp py ...`: hand the rest to the Python half ---
-
-// The directory of this executable, with a trailing separator, or "" if it cannot be told.
-std::string exe_dir(const char* argv0) {
-    std::string path;
-#if defined(_WIN32)
-    char buf[MAX_PATH * 4];
-    DWORD n = GetModuleFileNameA(nullptr, buf, static_cast<DWORD>(sizeof buf));
-    if (n > 0 && n < sizeof buf) path.assign(buf, n);
-#elif defined(__APPLE__)
-    char buf[4096];
-    uint32_t size = sizeof buf;
-    if (_NSGetExecutablePath(buf, &size) == 0) path = buf;
-#else
-    char buf[4096];
-    ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
-    if (n > 0) path.assign(buf, static_cast<std::size_t>(n));
-#endif
-    if (path.empty() && argv0 && std::strchr(argv0, '/')) path = argv0;
-    std::size_t slash = path.find_last_of("/\\");
-    return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
-}
-
-bool is_executable_file(const std::string& file) { return httpp::path(file).is_executable(); }
-
-#ifdef _WIN32
-// One argument in the form CommandLineToArgvW and the C runtime read back (the CRT does not quote for us).
-std::string quote_windows_arg(const std::string& arg) {
-    if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos) return arg;
-    std::string out = "\"";
-    std::size_t backslashes = 0;
-    for (char c : arg) {
-        if (c == '\\') {
-            ++backslashes;
-        } else if (c == '"') {
-            out.append(backslashes * 2 + 1, '\\');
-            out += '"';
-            backslashes = 0;
-        } else {
-            out.append(backslashes, '\\');
-            out += c;
-            backslashes = 0;
-        }
-    }
-    out.append(backslashes * 2, '\\');
-    out += '"';
-    return out;
-}
-#endif
-
-// Runs `python -m httpp py <args>`; returns the exit code (on POSIX it only returns when the interpreter could not be started).
-// Which Python: $HTTPP_PYTHON (httpp/httpp_cli.py sets it to its own interpreter when it starts this executable), else python3 or python
-// next to this executable (an SDK install has none), else python3 or python on PATH.
-int run_python(const char* argv0, const std::vector<std::string>& args) {
-    std::vector<std::string> candidates;
-    const std::string from_environment = httpp::env::first({"HTTPP_PYTHON"});
-    if (!from_environment.empty()) candidates.push_back(from_environment);
-    const std::string dir = exe_dir(argv0);
-    if (!dir.empty()) {
-#ifdef _WIN32
-        candidates.push_back(dir + "python.exe");
-#else
-        candidates.push_back(dir + "python3");
-        candidates.push_back(dir + "python");
-#endif
-    }
-    for (const char* name : {"python3", "python"}) candidates.push_back(name);
-
-    for (const std::string& py : candidates) {
-        const bool bare = py.find_first_of("/\\") == std::string::npos;  // a bare name is looked up on PATH
-        if (!bare && !is_executable_file(py)) {
-            if (!from_environment.empty() && py == from_environment) return fail("HTTPP_PYTHON is set to '" + py + "', which is not an executable file");
-            continue;
-        }
-        std::vector<std::string> argv_store{py, "-m", "httpp", "py"};
-        argv_store.insert(argv_store.end(), args.begin(), args.end());
-#ifdef _WIN32
-        std::vector<std::string> quoted;
-        for (const std::string& a : argv_store) quoted.push_back(quote_windows_arg(a));
-        std::vector<const char*> argv_c;
-        for (const std::string& a : quoted) argv_c.push_back(a.c_str());
-        argv_c.push_back(nullptr);
-        intptr_t code = bare ? _spawnvp(_P_WAIT, py.c_str(), argv_c.data()) : _spawnv(_P_WAIT, py.c_str(), argv_c.data());
-        if (code == -1) continue;
-        return static_cast<int>(code);
-#else
-        std::vector<char*> argv_c;
-        for (std::string& a : argv_store) argv_c.push_back(&a[0]);
-        argv_c.push_back(nullptr);
-        if (bare) ::execvp(py.c_str(), argv_c.data());
-        else ::execv(py.c_str(), argv_c.data());
-        // exec failed (not found, not permitted): try the next candidate
-#endif
-    }
-    std::cerr << "httpp: error: py commands need a Python with httpp installed (pip install httpp); none was found.\n"
-                 "Set HTTPP_PYTHON to the interpreter to use." << std::endl;
-    return 1;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
-    // `py` and the two names that used to be top-level Python commands are decided before the parser sees anything, so the
-    // arguments of a Python command reach Python untouched (even `--help`, even a value that looks like one of our options).
+    // The Python commands (`py run`, `py path`) are not in this executable: the `httpp` command of the Python install handles them in its own
+    // process (ADR-0126). They are decided before the parser sees anything, so whatever follows `py` gets the same answer.
     if (argc >= 2) {
         const std::string first = argv[1];
         if (first == "py") {
-            std::vector<std::string> rest(argv + 2, argv + argc);
-            if (rest.empty()) {
-                std::cerr << "usage: httpp py COMMAND [ARGS...]\n"
-                             "Python commands: run, path. Try: httpp py --help" << std::endl;
-                return 2;
-            }
-            return run_python(argv[0], rest);
+            std::cerr << "httpp: the py commands (run, path) only exist in the Python install: run `pip install httpp` to enable them." << std::endl;
+            return 2;
         }
         if (first == "run" || first == "path") {
-            std::cerr << "httpp: '" << first << "' is a Python command: use `httpp py " << first << "`" << std::endl;
+            std::cerr << "httpp: '" << first << "' is a Python command, and Python commands go behind `py`: `httpp py " << first << "`. They only exist in "
+                         "the Python install: run `pip install httpp` to enable them." << std::endl;
             return 2;
         }
     }
@@ -1145,7 +1038,7 @@ int main(int argc, char** argv) {
     CLI::App app{"httpp: a lightweight HTTP client + server toolkit."};
     app.set_version_flag("--version", std::string("httpp ") + k_version);
     app.require_subcommand(0, 1);
-    app.footer("Python commands need a Python with httpp installed and go behind py, for example:\n"
+    app.footer("The Python commands go behind py and only exist in the Python install (pip install httpp), for example:\n"
                "httpp py run main:app --reload\n"
                "httpp py path --include-dir\n"
                "httpp py --help");
@@ -1266,8 +1159,8 @@ int main(int argc, char** argv) {
     auto* curl_proxy_opt = c_curl->add_option("--proxy,-x", ca.proxy, "Use this proxy: [http://][user:password@]host[:port], socks5://... or socks5h://... ('' or 'direct://' = no proxy at all). Without it the variables http_proxy, https_proxy and all_proxy are read, as curl does")->type_name("URL");
     auto* curl_noproxy_opt = c_curl->add_option("--noproxy", ca.noproxy, "Hosts that go direct, comma separated: names (with their subdomains), IPv4 addresses and a.b.c.d/n ranges, '*' for all. Replaces no_proxy")->type_name("LIST");
 
-    // `py` exists for --help only: the real work is done before parsing.
-    app.add_subcommand("py", "Python commands: run, path (need a Python with httpp installed). Everything after `py` goes to Python.");
+    // `py` exists for --help only: it is answered before parsing.
+    app.add_subcommand("py", "Python commands: run, path. Only in the Python install: pip install httpp.");
 
     try {
         app.parse(argc, argv);

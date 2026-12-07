@@ -2,7 +2,7 @@
 
 Two ways to start the same commands: `httpp` the command (httpp_cli.py, a console script that starts the executable) and
 `httpp/sdk/bin/httpp` the native executable itself. `httpp_exe` is both in turn, so every test of the commands runs against each;
-`httpp_bin` is the executable only, for what only it does (starting Python itself for `py`)."""
+`httpp_bin` is the executable only, for what only it does (saying that `py` is in the Python install, ADR-0126); `httpp_py` is the command that has `py`."""
 
 import os
 import shutil
@@ -99,6 +99,16 @@ def httpp_command():
             pytest.fail(f"HTTPP_EXE is set but is not a file: {os.environ['HTTPP_EXE']}")
         pytest.skip("no `httpp` console script next to this Python (the package is not pip-installed)")
     return exe
+
+
+@pytest.fixture
+def httpp_py(request):
+    """The `httpp` command that has `py` (an argv prefix, a list): the console script or `python -m httpp`. The native executable alone has no
+    `py` (ADR-0126), so the tests of `py` run against this one only."""
+    if os.environ.get("HTTPP_EXE"):
+        return [request.getfixturevalue("httpp_command")]
+    exe = _find_command()
+    return [exe] if exe else [sys.executable, "-m", "httpp"]
 
 
 @pytest.fixture(params=["command", "binary"])

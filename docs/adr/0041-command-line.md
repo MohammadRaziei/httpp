@@ -10,6 +10,7 @@ Read this first. It says what holds today; the parts below give the reasons, the
 - **One native executable, `httpp`** (target `httpp_cli`, CLI11 vendored): `server`, `browse`, `download`, `curl` and `--version` run without Python and without the GIL. Commands that need Python live behind `py` (`httpp py run main:app`, `httpp py path`); the executable starts `$HTTPP_PYTHON`, else `python3` / `python` next to it, else on PATH.
 - **The commands hold no logic of their own.** Binding, the URL string, the signal handling and drain loop (`server::bind`, `server::url()`, `server::listen_until_signal(grace)`), the log level by name, the banner (`httpp::banner()`, `print_banner`) and the hint for an encrypted key without its password are in the library; the CLI keeps only its options, defaults, exit codes, the environment variable for the key password and the decision to show the banner. `mount` takes and returns a `server` handle.
 - **`httpp server` and `httpp browse` can serve HTTPS** with `--ssl-certfile`, `--ssl-keyfile` and `--ssl-keyfile-password` (also `HTTPP_SSL_KEYFILE_PASSWORD`); certificate and key must come together; the printed address says `https://`.
+- **`py` is in the Python install only** (ADR-0126, which replaces points 3 and 4 of the first decision below): the native executable does not start a Python; `httpp py ...` there says that the py commands need `pip install httpp` and exits with 2. `HTTPP_PYTHON` no longer exists.
 - The curl command has its own ADR (ADR-0077).
 
 ## Parts

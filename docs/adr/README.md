@@ -88,6 +88,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0123](0123-type-stubs.md) | Type stubs (`.pyi`, `py.typed`) written by hand and checked with `mypy.stubtest`; package metadata matches the wheels | implemented |
 | [0124](0124-curl-get-urlencode-range-filesize.md) | `httpp curl` `-G`, `--data-urlencode`, `-r`, `--max-filesize`, `--url`, `-N` | implemented |
 | [0125](0125-drop-percent-coding-wrappers.md) | `httpp::encode_component` and `decode_component` removed; percent coding is liburlparser's | implemented |
+| [0126](0126-py-only-in-the-python-install.md) | `httpp py` only in the Python install; the native executable says so and no longer starts Python; `HTTPP_PYTHON` gone | implemented |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -98,7 +99,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0126** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0127** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

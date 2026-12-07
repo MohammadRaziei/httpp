@@ -57,7 +57,6 @@ def override_env(base, overrides):
 def run(exe, *args, env=None, timeout=60, input=None, cwd=None):
     exe = [exe] if isinstance(exe, str) else list(exe)
     full_env = dict(os.environ)
-    full_env.setdefault("HTTPP_PYTHON", sys.executable)  # what the launcher sets for the executable (which sits in site-packages, with no Python next to it)
     full_env = override_env(full_env, env or {})
     return subprocess.run([*exe, *args], capture_output=True, text=True, timeout=timeout, env=full_env, input=input, cwd=cwd, check=False)
 
@@ -670,7 +669,6 @@ def endless_server():
 def start(exe, *args):
     exe = [exe] if isinstance(exe, str) else list(exe)
     env = dict(os.environ)
-    env.setdefault("HTTPP_PYTHON", sys.executable)
     return subprocess.Popen([*exe, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
 
@@ -1441,39 +1439,39 @@ def test_curl_i_with_o_writes_the_head_to_the_file_too(httpp_exe, echo_app, tmp_
 # --- py: the Python half -----------------------------------------------------------------------
 
 
-def test_py_path_matches_the_package(httpp_exe):
-    r = run(httpp_exe, "py", "path")
+def test_py_path_matches_the_package(httpp_py):
+    r = run(httpp_py, "py", "path")
     assert r.returncode == 0, r.stderr
     assert [same(x) for x in r.stdout.splitlines()] == [same(f"include: {httpp.get_include_dir()}"), same(f"lib:     {httpp.get_lib_dir()}"), same(f"cmake:   {httpp.get_cmake_dir()}")]
-    r = run(httpp_exe, "py", "path", "--cmake-dir")
+    r = run(httpp_py, "py", "path", "--cmake-dir")
     assert same(r.stdout) == same(f"{httpp.get_cmake_dir()}\n")
-    r = run(httpp_exe, "py", "--include-dir")
+    r = run(httpp_py, "py", "--include-dir")
     assert same(r.stdout) == same(f"{httpp.get_include_dir()}\n")
 
 
-def test_py_help_is_the_python_help(httpp_exe):
-    r = run(httpp_exe, "py", "--help")
+def test_py_help_is_the_python_help(httpp_py):
+    r = run(httpp_py, "py", "--help")
     assert r.returncode == 0 and "usage: httpp py" in r.stdout
-    r = run(httpp_exe, "py", "run", "--help")
+    r = run(httpp_py, "py", "run", "--help")
     assert r.returncode == 0 and "--reload" in r.stdout and "--ssl-certfile" in r.stdout and "--shutdown-timeout" in r.stdout
 
 
-def test_py_forwards_the_exit_code(httpp_exe, tmp_path):
-    r = run(httpp_exe, "py", "run", "no_such_module:app", "--port", str(free_port()))
+def test_py_forwards_the_exit_code(httpp_py, tmp_path):
+    r = run(httpp_py, "py", "run", "no_such_module:app", "--port", str(free_port()))
     assert r.returncode == 1 and "httpp: error" in r.stderr
-    r = run(httpp_exe, "py", "run", "main:app", "--workers", "many")
+    r = run(httpp_py, "py", "run", "main:app", "--workers", "many")
     assert r.returncode == 2
 
 
-def test_py_without_a_command_is_a_usage_error(httpp_exe):
-    r = run(httpp_exe, "py")
+def test_py_without_a_command_is_a_usage_error(httpp_py):
+    r = run(httpp_py, "py")
     assert r.returncode == 2 and "usage: httpp py" in r.stderr
 
 
-def test_py_runs_an_app(httpp_exe, tmp_path, stop_process):
+def test_py_runs_an_app(httpp_py, tmp_path, stop_process):
     (tmp_path / "myapp.py").write_text('from httpp import Server\napp = Server(openapi_url=None)\n\n@app.get("/")\ndef index():\n    return "from py run"\n')
     port = free_port()
-    proc = subprocess.Popen([*httpp_exe, "py", "run", "myapp:app", "--port", str(port), "--log-level", "warning"], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, HTTPP_PYTHON=sys.executable))
+    proc = subprocess.Popen([*httpp_py, "py", "run", "myapp:app", "--port", str(port), "--log-level", "warning"], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
     try:
         r = wait_for(f"http://127.0.0.1:{port}/", proc, attempts=200)
         assert (r.status, r.text) == (200, "from py run")
@@ -1481,34 +1479,11 @@ def test_py_runs_an_app(httpp_exe, tmp_path, stop_process):
         stop_process(proc)
 
 
-@posix_only
-def test_py_passes_every_argument_unchanged(httpp_bin, tmp_path):
-    """Spaces, quotes, empty strings, things that look like options, and --help all reach the interpreter as they were typed."""
-    fake = tmp_path / "fakepython"
-    fake.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n")
-    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-    args = ["run", "main:app", "two words", 'has"quote', "it's", "", "--port", "--help", "-h", "--version", "$HOME", "*", "ünï"]
-    r = run(httpp_bin, "py", *args, env={"HTTPP_PYTHON": str(fake)})
-    assert r.returncode == 7  # the interpreter's exit code is ours
-    assert json.loads(r.stdout) == ["-m", "httpp", "py", *args]
-
-
-@posix_only
-def test_a_bad_httpp_python_is_reported(httpp_bin, tmp_path):
-    r = run(httpp_bin, "py", "path", env={"HTTPP_PYTHON": str(tmp_path / "nope")})
-    assert r.returncode == 1 and "HTTPP_PYTHON" in r.stderr
-
-
-@posix_only
-def test_without_a_python_the_error_says_what_to_do(httpp_bin, tmp_path):
-    # the executable where it is installed (no Python next to it), an empty PATH and no HTTPP_PYTHON; run in place, so whatever the wheel
-    # repair did to its library search path (auditwheel's httpp.libs) still applies
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    env = dict(os.environ, PATH=str(empty))
-    env.pop("HTTPP_PYTHON", None)
-    r = subprocess.run([httpp_bin, "py", "path"], capture_output=True, text=True, timeout=30, env=env, check=False)
-    assert r.returncode == 1 and "need a Python" in r.stderr, (r.returncode, r.stdout, r.stderr)
+def test_the_native_executable_says_py_is_in_the_python_install(httpp_bin):
+    """`py` (and the old spelling `run`, `path`) are the Python install's: the executable alone answers with how to get them, exit 2."""
+    for args in (["py"], ["py", "path"], ["py", "run", "main:app", "--help"], ["run", "main:app"], ["path"]):
+        r = run(httpp_bin, *args)
+        assert r.returncode == 2 and r.stdout == "" and "pip install httpp" in r.stderr, (args, r.stderr)
 
 
 # --- the launcher (httpp_cli.py) and `python -m httpp` -------------------------------------

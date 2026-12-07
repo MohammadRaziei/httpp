@@ -7,8 +7,14 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Changed
+
+- **The native `httpp` no longer starts a Python for `py` (ADR-0126).** `httpp py ...` on the executable alone (an SDK install) says the py commands only exist in
+  the Python install (`pip install httpp`) and exits with 2. `httpp py run` and `httpp py path` through the `httpp` command of the Python install work as before.
+
 ### Removed
 
+- **`HTTPP_PYTHON`, and the code that found and started a Python in `httpp_cli.cpp` (ADR-0126).**
 - **`httpp::encode_component` and `httpp::decode_component` (C++), ADR-0125.** Use `urlparser::percent_codec::encode` and `decode`: same results, the hand-written
   copy of the codec is gone. Python's `URL.encode_component` and `URL.decode_component` are unchanged.
 

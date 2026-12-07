@@ -462,7 +462,7 @@ httpp curl https://example.com -L -i -m 10   # follow redirects, print status an
 httpp curl https://example.com/a.zip -L -O --retry 3   # save as a.zip, try again up to 3 times after a timeout or a 5xx
 ```
 
-Commands that run your Python code go behind `py`; everything after `py` goes to Python as typed (the SDK's own `bin/httpp` starts the Python named by `HTTPP_PYTHON`, or the one on PATH):
+Commands that run your Python code go behind `py`; everything after `py` goes to Python as typed. They exist in the Python install (`pip install httpp`); the native `bin/httpp` of an SDK install says so and exits with 2:
 
 ```sh
 httpp py run main:app --reload           # was `httpp run main:app`
