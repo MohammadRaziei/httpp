@@ -329,12 +329,7 @@ namespace {
 bool wants_color(std::FILE* file, color_mode mode) {
     if (mode == color_mode::always) return true;
     if (mode == color_mode::never || !file) return false;
-#ifdef _WIN32
-    return false;
-#else
-    if (!env::first({"NO_COLOR"}).empty()) return false; // https://no-color.org: set and not empty
-    return ::isatty(::fileno(file)) != 0;
-#endif
+    return supports_color(file);
 }
 
 const char* color_code(level lv) {

@@ -272,3 +272,22 @@ UTEST(httpp_env, threads_that_set_and_read_their_own_variables_do_not_disturb_ea
     for (auto& th : pool) th.join();
     for (int t = 0; t < threads; ++t) ASSERT_EQ(0, wrong[t]);
 }
+
+UTEST(httpp_color, no_color_and_force_color_decide_before_the_terminal_does) {
+    env::scope no_color("NO_COLOR"), force_color("FORCE_COLOR"), term("TERM"); // all three removed here, given back at the end
+    ASSERT_FALSE(httpp::supports_color(nullptr));
+    ASSERT_TRUE(env::set("FORCE_COLOR", "1"));
+    ASSERT_TRUE(httpp::supports_color(stdout)); // asked for: a terminal or not
+    ASSERT_TRUE(env::set("NO_COLOR", "1"));
+    ASSERT_FALSE(httpp::supports_color(stdout)); // NO_COLOR wins over FORCE_COLOR
+    ASSERT_TRUE(env::set("NO_COLOR", "")); // set but empty counts as not set
+    ASSERT_TRUE(httpp::supports_color(stdout));
+}
+
+UTEST(httpp_color, a_dumb_terminal_is_never_colored_unless_forced) {
+    env::scope no_color("NO_COLOR"), force_color("FORCE_COLOR"), term("TERM");
+    ASSERT_TRUE(env::set("TERM", "dumb"));
+    ASSERT_FALSE(httpp::supports_color(stdout));
+    ASSERT_TRUE(env::set("FORCE_COLOR", "1"));
+    ASSERT_TRUE(httpp::supports_color(stdout));
+}

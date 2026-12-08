@@ -8,6 +8,7 @@
 #include "httpp/path.hpp"
 
 #include <cstddef>
+#include <cstdio>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -88,6 +89,18 @@ private:
 };
 
 } // namespace httpp::env
+
+// ---- colors on a terminal ---------------------------------------------------------------------------------------------------
+
+namespace httpp {
+
+// True when `stream` shows ANSI colors, so a program may write escape sequences to it. NO_COLOR set and not empty says no
+// (https://no-color.org); FORCE_COLOR set and not empty says yes, terminal or not; TERM=dumb says no; otherwise the stream must be a
+// terminal. On Windows the console's virtual-terminal mode is turned on for the stream when it is not yet (Windows 10 and later; an
+// older console says no), which is why this is the one place that decides, for the log lines and for `httpp --help` alike.
+HTTPP_UTILS_API bool supports_color(std::FILE* stream);
+
+} // namespace httpp
 
 // ---- the end of a thread httpp started -------------------------------------------------------------------------------------------
 

@@ -1705,3 +1705,28 @@ def test_curl_url_option_and_N_are_accepted(httpp_exe, probe_app):
         both = run(httpp_exe, "curl", f"{url}/text", "--url", f"{url}/text", "-N")
     assert only.returncode == 0 and only.stdout == "plain body"
     assert both.returncode == 0 and both.stdout == "plain bodyplain body"  # the argument first, then the --url
+
+
+# --- colors in the help (ADR-0127) -----------------------------------------------------------------
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+NO_COLOR_ENV = {"NO_COLOR": "", "FORCE_COLOR": ""}  # what a plain terminal-less run has: neither set
+
+
+@pytest.mark.parametrize("command", [["--help"], ["curl", "--help"], ["server", "--help"]])
+def test_the_help_has_no_colors_when_it_is_not_going_to_a_terminal(httpp_exe, command):
+    r = run(httpp_exe, *command, env=NO_COLOR_ENV)
+    assert r.returncode == 0 and "\x1b" not in r.stdout
+
+
+@pytest.mark.parametrize("command", [["--help"], ["curl", "--help"], ["server", "--help"], ["download", "--help"]])
+def test_force_color_colors_the_help_and_changes_nothing_else(httpp_exe, command):
+    plain = run(httpp_exe, *command, env=NO_COLOR_ENV)
+    colored = run(httpp_exe, *command, env={"NO_COLOR": "", "FORCE_COLOR": "1"})
+    assert colored.returncode == 0 and "\x1b[" in colored.stdout
+    assert ANSI.sub("", colored.stdout) == plain.stdout  # the same words in the same columns
+
+
+def test_no_color_wins_over_force_color_in_the_help(httpp_exe):
+    r = run(httpp_exe, "--help", env={"NO_COLOR": "1", "FORCE_COLOR": "1"})
+    assert r.returncode == 0 and "\x1b" not in r.stdout

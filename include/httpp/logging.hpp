@@ -214,8 +214,8 @@ protected:
 enum class color_mode { automatic, always, never };
 
 // One line per record on a C stream (stderr by default), flushed after every record. With
-// color_mode::automatic the line is colored by level when the stream is a terminal and NO_COLOR is not
-// set (never on Windows, where ANSI sequences need the console set up by the program: use always).
+// color_mode::automatic the line is colored by level when supports_color() says the stream shows colors (a terminal, NO_COLOR not set,
+// FORCE_COLOR set; on Windows the console is set up for it).
 class HTTPP_UTILS_API stream_handler : public handler {
 public:
     explicit stream_handler(std::FILE* file = stderr, color_mode color = color_mode::automatic);

@@ -1017,6 +1017,63 @@ int cmd_curl(const curl_args& a) {
     return first_failure;
 }
 
+// The help in color: the titles of the groups (OPTIONS, SUBCOMMANDS, ...) in bold, the names of options and subcommands in cyan. CLI11 pads a
+// name with spaces by its length, so the color goes around the names after CLI11 has made the line, never into a name before it.
+class colored_help final : public CLI::Formatter {
+public:
+    std::string make_option(const CLI::Option* opt, bool is_positional) const override {
+        std::string line = CLI::Formatter::make_option(opt, is_positional);
+        std::vector<std::string> names; // what to color: the flags of an option (CLI11 spaces "-h," and "--help" apart), or the name of a positional
+        if (is_positional) {
+            names.push_back(opt->get_name(true, false));
+        } else {
+            for (const std::string& s : opt->get_snames()) names.push_back("-" + s);
+            for (const std::string& l : opt->get_lnames()) names.push_back("--" + l);
+        }
+        // only the left column of the first line: a description may name the same flag
+        const std::size_t zone = std::min(line.size(), static_cast<std::size_t>(get_column_width()) + 2);
+        std::vector<std::pair<std::size_t, std::size_t>> found; // (begin, length), none overlapping
+        for (const std::string& name : names) {
+            for (std::size_t at = line.find(name); at != std::string::npos && at + name.size() <= zone; at = line.find(name, at + 1)) {
+                const bool taken = std::any_of(found.begin(), found.end(), [&](const auto& f) { return at < f.first + f.second && f.first < at + name.size(); });
+                if (!taken) { found.emplace_back(at, name.size()); break; }
+            }
+        }
+        std::sort(found.begin(), found.end(), [](const auto& x, const auto& y) { return x.first > y.first; }); // from the right: positions stay valid
+        for (const auto& [begin, length] : found) {
+            line.insert(begin + length, "\x1b[0m");
+            line.insert(begin, "\x1b[36m");
+        }
+        return line;
+    }
+
+    std::string make_subcommand(const CLI::App* sub) const override {
+        std::string line = CLI::Formatter::make_subcommand(sub);
+        const std::string name = sub->get_display_name(true);
+        const std::size_t at = line.find(name);
+        if (at == std::string::npos) return line;
+        line.insert(at + name.size(), "\x1b[0m");
+        line.insert(at, "\x1b[36m");
+        return line;
+    }
+
+    std::string make_help(const CLI::App* app, std::string name, CLI::AppFormatMode mode) const override {
+        std::string help = CLI::Formatter::make_help(app, std::move(name), mode);
+        std::vector<std::string> titles = app->get_groups();
+        titles.push_back(get_label("POSITIONALS"));
+        titles.push_back(get_label("SUBCOMMANDS"));
+        for (const CLI::App* sub : app->get_subcommands([](const CLI::App*) { return true; })) titles.push_back(sub->get_group()); // all of them, not only the parsed ones
+        std::sort(titles.begin(), titles.end());
+        titles.erase(std::unique(titles.begin(), titles.end()), titles.end());
+        for (const std::string& title : titles) {
+            const std::string plain = "\n" + title + ":\n";
+            const std::size_t at = help.find(plain);
+            if (at != std::string::npos) help.replace(at, plain.size(), "\n\x1b[1m" + title + "\x1b[0m:\n");
+        }
+        return help;
+    }
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1161,6 +1218,12 @@ int main(int argc, char** argv) {
 
     // `py` exists for --help only: it is answered before parsing.
     app.add_subcommand("py", "Python commands: run, path. Only in the Python install: pip install httpp.");
+
+    if (httpp::supports_color(stdout)) { // the help goes to stdout
+        const auto colors = std::make_shared<colored_help>();
+        app.formatter(colors);
+        for (CLI::App* sub : app.get_subcommands([](CLI::App*) { return true; })) sub->formatter(colors); // all of them, not only the parsed ones
+    }
 
     try {
         app.parse(argc, argv);

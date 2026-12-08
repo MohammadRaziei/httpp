@@ -13,6 +13,22 @@
 #include <stdexcept>
 #include <vector>
 
+#ifdef _WIN32
+#  include <io.h>
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#    define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#  endif
+#else
+#  include <unistd.h>
+#endif
+
 namespace httpp::env {
 
 namespace {
@@ -247,6 +263,24 @@ void set_thread_exit_hook(thread_exit_fn fn) noexcept { g_thread_exit_hook.store
 
 void run_thread_exit_hook() noexcept {
     if (thread_exit_fn fn = g_thread_exit_hook.load(std::memory_order_acquire)) fn();
+}
+
+bool supports_color(std::FILE* stream) {
+    if (!stream) return false;
+    if (!env::first({"NO_COLOR"}).empty()) return false;   // https://no-color.org: set and not empty
+    if (!env::first({"FORCE_COLOR"}).empty()) return true; // asked for, whatever the stream is
+    if (env::first({"TERM"}) == "dumb") return false;
+#ifdef _WIN32
+    const int fd = _fileno(stream);
+    if (fd < 0 || !_isatty(fd)) return false;
+    const HANDLE console = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    DWORD mode = 0;
+    if (console == INVALID_HANDLE_VALUE || !GetConsoleMode(console, &mode)) return false;
+    return (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 || SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+#else
+    const int fd = ::fileno(stream);
+    return fd >= 0 && ::isatty(fd) != 0;
+#endif
 }
 
 } // namespace httpp

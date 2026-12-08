@@ -23,6 +23,10 @@ such changes are listed under **Changed**).
 - **`httpp curl` takes `-G/--get`, `--data-urlencode`, `-r/--range`, `--max-filesize`, `--url` and `-N` (ADR-0124).** `-G` puts the data in the query
   string (with liburlparser's `append_query`: the `liburlparser` submodule must be at a commit that has it); `--data-urlencode` has curl's five
   forms and is joined with `-d` in command-line order; `--max-filesize` fails with exit code 63.
+- **`httpp::supports_color(FILE*)` and a colored `httpp --help` (ADR-0127).** One rule for "does this stream show colors": `NO_COLOR` no, `FORCE_COLOR` yes, `TERM=dumb`
+  no, else a terminal; on Windows the console is put into virtual-terminal mode. The log handler uses it (so its lines are colored on a Windows console too),
+  and the help of `httpp` and every subcommand colors the group titles and the names of options and subcommands.
+
 
 ## [0.10.1] - 2026-12-03
 
