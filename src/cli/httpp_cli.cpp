@@ -280,8 +280,12 @@ bool same_header_name(const std::string& a, const std::string& b) {
     return true;
 }
 
-// Which option a piece of data came from; curl joins them all with '&' in the order they stand on the command line.
+// Which option a piece of data came from, and the piece: curl joins them all with '&' in the order they stand on the command line.
 enum class data_kind { text, binary, urlencoded };
+struct data_piece {
+    data_kind kind;
+    std::string text; // as typed: "@file" and the forms of --data-urlencode are resolved when the body is made
+};
 
 // Everything `httpp curl` takes from the command line.
 struct curl_args {
@@ -292,17 +296,15 @@ struct curl_args {
     std::vector<std::string> cookies; // every -b: "name=value; ..." to send, or (no '=') a Netscape cookie file to load
     std::string cookie_jar;           // -c: write the cookies to this file when the transfer ends ('-' is stdout)
     bool junk_session_cookies = false; // -j: the session cookies of a -b file are not used
-    std::vector<std::string> data; // every -d; joined with '&' like curl; "@file" reads a file without its line breaks
-    std::vector<std::string> data_binary; // every --data-binary: as -d, but a "@file" is sent exactly as it is
-    std::vector<std::string> data_urlencode; // every --data-urlencode (see urlencoded_text)
-    std::vector<data_kind> data_order;    // for each -d, --data-binary and --data-urlencode in command-line order, so the pieces are joined in that order
+    std::vector<std::string> data, data_binary, data_urlencode; // what CLI11 collects for -d, --data-binary and --data-urlencode (one list for each option); only read to fill data_pieces
+    std::vector<data_piece> data_pieces; // all of them in command-line order: -d drops the line breaks of an "@file", --data-binary keeps them, --data-urlencode encodes (see urlencoded_text)
     std::string proxy, noproxy;   // -x, --noproxy
     std::string cacert, output_dir; // --cacert, --output-dir
     std::vector<std::string> json;  // every --json; joined without a separator
     std::vector<std::string> form;        // every -F: name=value, name=@file[;type=T][;filename=F], name=<file
     std::vector<std::string> form_string; // every --form-string: name=value, the value is never read as a file
     bool progress_bar = false;    // -#: a progress bar on stderr while a file is sent
-    bool has_data() const { return !data.empty() || !data_binary.empty() || !data_urlencode.empty(); }
+    bool has_data() const { return !data_pieces.empty(); }
     bool has_user = false;
     bool has_proxy = false;       // -x was given (an empty value means no proxy at all)
     bool has_noproxy = false;     // --noproxy was given (an empty value excludes nothing)
@@ -944,29 +946,22 @@ int cmd_curl(const curl_args& a) {
         }
         plan.has_body = true;
     } else if (a.has_data()) {
-        // curl joins every -d and --data-binary with '&' in the order they stand on the command line. data_order records that order;
-        // the parse_complete_callback of the subcommand fills it, so it has one entry for each -d and --data-binary.
-        std::size_t next_text = 0, next_binary = 0, next_encoded = 0;
-        for (const data_kind kind : a.data_order) {
-            const bool binary = kind == data_kind::binary;
-            if (kind == data_kind::urlencoded) {
-                std::string text, unreadable;
-                if (!urlencoded_text(a.data_urlencode[next_encoded++], text, unreadable)) {
+        // curl joins every -d, --data-binary and --data-urlencode with '&' in the order they stand on the command line (data_pieces).
+        for (const data_piece& piece : a.data_pieces) {
+            std::string value = piece.text;
+            if (piece.kind == data_kind::urlencoded) {
+                std::string unreadable;
+                if (!urlencoded_text(piece.text, value, unreadable)) {
                     curl_error(a, "cannot read '" + unreadable + "'");
                     return curl_exit_read_error;
                 }
-                plan.body += (plan.body.empty() ? "" : "&") + text;
-                continue;
-            }
-            const std::string& piece = binary ? a.data_binary[next_binary++] : a.data[next_text++];
-            std::string value = piece;
-            if (!piece.empty() && piece[0] == '@') { // "@file", or "@-" for standard input
-                if (!read_whole(piece.substr(1), value)) {
-                    curl_error(a, "cannot read '" + piece.substr(1) + "'");
+            } else if (!piece.text.empty() && piece.text[0] == '@') { // "@file", or "@-" for standard input
+                if (!read_whole(piece.text.substr(1), value)) {
+                    curl_error(a, "cannot read '" + piece.text.substr(1) + "'");
                     return curl_exit_read_error;
                 }
                 // -d drops the line breaks of a file (as curl does); --data-binary sends it exactly as it is
-                if (!binary) value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '\r' || c == '\n'; }), value.end());
+                if (piece.kind == data_kind::text) value.erase(std::remove_if(value.begin(), value.end(), [](char c) { return c == '\r' || c == '\n'; }), value.end());
             }
             plan.body += (plan.body.empty() ? "" : "&") + value;
         }
@@ -1162,13 +1157,15 @@ int main(int argc, char** argv) {
     auto* o_data = c_curl->add_option("--data,-d", ca.data, "Request body (repeatable: joined with '&'; '@file' reads a file without its line breaks, '@-' stdin)")->allow_extra_args(false);
     auto* o_data_binary = c_curl->add_option("--data-binary", ca.data_binary, "Like -d, but '@file' and '@-' are sent exactly as they are, line breaks included")->allow_extra_args(false);
     auto* o_data_urlencode = c_curl->add_option("--data-urlencode", ca.data_urlencode, "Like -d, but the content is percent-encoded: 'content', '=content', 'name=content' (only the content is encoded), '@file' or 'name@file' (the whole file is encoded)")->type_name("DATA")->allow_extra_args(false);
-    // -d, --data-binary and --data-urlencode are joined in the order they were given; CLI11 keeps one list per option, so the order is read back from the parse order
+    // -d, --data-binary and --data-urlencode are joined in the order they were given; CLI11 keeps one list per option, so the pieces are put
+    // in one list here, in the order the options were parsed
     c_curl->parse_complete_callback([&ca, c_curl, o_data, o_data_binary, o_data_urlencode] {
-        ca.data_order.clear();
+        ca.data_pieces.clear();
+        std::size_t next_text = 0, next_binary = 0, next_encoded = 0;
         for (const CLI::Option* option : c_curl->parse_order()) {
-            if (option == o_data) ca.data_order.push_back(data_kind::text);
-            else if (option == o_data_binary) ca.data_order.push_back(data_kind::binary);
-            else if (option == o_data_urlencode) ca.data_order.push_back(data_kind::urlencoded);
+            if (option == o_data) ca.data_pieces.push_back({data_kind::text, ca.data[next_text++]});
+            else if (option == o_data_binary) ca.data_pieces.push_back({data_kind::binary, ca.data_binary[next_binary++]});
+            else if (option == o_data_urlencode) ca.data_pieces.push_back({data_kind::urlencoded, ca.data_urlencode[next_encoded++]});
         }
     });
     c_curl->add_flag("--get,-G", ca.get_mode, "Put the data of -d, --data-binary and --data-urlencode in the URL's query string and send the request without a body (GET, or HEAD with -I)");
