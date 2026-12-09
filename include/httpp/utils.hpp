@@ -1,7 +1,7 @@
 #pragma once
 
-// The small helpers of httpp_utils that need nothing but the standard library and the operating system (ADR-0086, ADR-0107): SHA-256
-// and environment variables. They share this header and src/utils/utils.cpp; the bigger parts of the library (logging, path,
+// The small helpers of httpp_utils that need nothing but the standard library and the operating system (ADR-0086, ADR-0107, ADR-0129): SHA-256,
+// environment variables and .env files. They share this header and src/utils/utils.cpp; the bigger parts of the library (logging, path,
 // progress) keep a header of their own.
 
 #include "httpp/export.hpp"
@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace httpp {
 
@@ -89,6 +90,46 @@ private:
 };
 
 } // namespace httpp::env
+
+// ---- .env files ---------------------------------------------------------------------------------------------------------------------
+
+// A `.env` file read into the environment (ADR-0129), the way python-dotenv does it, on top of httpp::env and httpp::path:
+//
+//     httpp::dotenv::load(httpp::dotenv::find());          // ./.env or the nearest one in a parent folder; a variable that is already set stays
+//     httpp::dotenv::load(".env.local", true);             // the file wins over what is set
+//     auto pairs = httpp::dotenv::parse("A=1\nB=${A}2\n"); // [("A","1"), ("B","12")], the environment is not touched
+//
+// The syntax, one assignment to a line:
+//   - blank lines and lines that start with '#' are skipped; a leading `export ` is allowed; a UTF-8 BOM and CRLF line ends are fine;
+//   - `KEY=value`, with spaces around '=' allowed; KEY is [A-Za-z_][A-Za-z0-9_]*; `KEY=` is an empty value;
+//   - unquoted: the value ends at the end of the line or at a '#' that has a space before it; trailing spaces are dropped;
+//   - 'single quoted': taken literally, nothing is expanded, no escapes;
+//   - "double quoted": the escapes \n \r \t \" \\ \$ are turned into their characters (any other backslash stays as it is);
+//   - `${NAME}` and `${NAME:-default}` are replaced in unquoted and double quoted values: by an earlier variable of the same file, else by the
+//     environment, else by the default, else by "". `$NAME` without braces is not expanded.
+// Not supported: a value over several lines (use \n in double quotes), nested `${}`, a bare `KEY` line (no '=').
+//
+// A malformed line throws std::runtime_error that names the line ("line 3: ..."; load() puts the file name before it); nothing is applied in that case.
+// The environment is changed through httpp::env::set, so the thread rules of httpp::env hold here too.
+namespace httpp::dotenv {
+
+// The assignments of `text`, in the order of the text (a key written twice appears twice, the last one is the one that counts). `${}` looks at
+// the earlier lines of the text first, then at the environment.
+HTTPP_UTILS_API std::vector<std::pair<std::string, std::string>> parse(const std::string& text);
+
+// Puts the assignments of `text` into the environment. A variable that is already set (even empty) is left as it is, unless `override_existing`.
+// With override_existing false `${}` looks at the environment first, so a variable keeps one value for the whole file; with true, at the file first.
+// Returns how many variables it set.
+HTTPP_UTILS_API std::size_t apply(const std::string& text, bool override_existing = false);
+
+// apply() on the text of `file`. False when there is no such file (not an error: a .env is optional); throws std::runtime_error when the file is
+// there but cannot be read or has a malformed line.
+HTTPP_UTILS_API bool load(const path& file, bool override_existing = false);
+
+// The nearest file called `name` in `start` or in a folder above it (start is made absolute first); an empty path when there is none.
+HTTPP_UTILS_API path find(const path& start = ".", const std::string& name = ".env");
+
+} // namespace httpp::dotenv
 
 // ---- colors on a terminal ---------------------------------------------------------------------------------------------------
 

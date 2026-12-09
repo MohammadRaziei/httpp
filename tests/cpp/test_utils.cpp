@@ -273,6 +273,154 @@ UTEST(httpp_env, threads_that_set_and_read_their_own_variables_do_not_disturb_ea
     for (int t = 0; t < threads; ++t) ASSERT_EQ(0, wrong[t]);
 }
 
+// ---- .env files (ADR-0129) ----
+
+namespace dotenv = httpp::dotenv;
+
+namespace {
+using pairs = std::vector<std::pair<std::string, std::string>>;
+
+// The value of `key` in the parsed pairs, or "<missing>".
+std::string value_of(const pairs& list, const std::string& key) {
+    std::string found = "<missing>";
+    for (const auto& item : list)
+        if (item.first == key) found = item.second; // the last one counts
+    return found;
+}
+
+// The message of the runtime_error that `f` throws, or "" when it does not throw one.
+template <class F> std::string error_of(F f) {
+    try { f(); } catch (const std::runtime_error& e) { return e.what(); }
+    return std::string();
+}
+} // namespace
+
+UTEST(httpp_dotenv, plain_assignments_comments_blank_lines_and_export) {
+    const pairs got = dotenv::parse("# a comment\n\nA=1\n  B = two  \nexport C=3\n   # indented comment\nD=\n");
+    ASSERT_EQ(4u, got.size());
+    ASSERT_STREQ("A", got[0].first.c_str());
+    ASSERT_STREQ("1", got[0].second.c_str());
+    ASSERT_STREQ("two", value_of(got, "B").c_str());
+    ASSERT_STREQ("3", value_of(got, "C").c_str());
+    ASSERT_STREQ("", value_of(got, "D").c_str());
+}
+
+UTEST(httpp_dotenv, crlf_line_ends_and_a_bom_are_fine) {
+    const pairs got = dotenv::parse("\xEF\xBB\xBF" "A=1\r\nB=2\r\n");
+    ASSERT_EQ(2u, got.size());
+    ASSERT_STREQ("1", value_of(got, "A").c_str());
+    ASSERT_STREQ("2", value_of(got, "B").c_str());
+}
+
+UTEST(httpp_dotenv, an_unquoted_value_stops_at_a_hash_that_has_a_space_before_it) {
+    const pairs got = dotenv::parse("A=one # comment\nB=a#b\nC=  #only a comment\n");
+    ASSERT_STREQ("one", value_of(got, "A").c_str());
+    ASSERT_STREQ("a#b", value_of(got, "B").c_str()); // no space before '#': part of the value (a URL fragment, a password)
+    ASSERT_STREQ("", value_of(got, "C").c_str());
+}
+
+UTEST(httpp_dotenv, single_quotes_are_literal) {
+    const pairs got = dotenv::parse("A='a $B ${B} \\n # not a comment'\nB=x\n");
+    ASSERT_STREQ("a $B ${B} \\n # not a comment", value_of(got, "A").c_str());
+}
+
+UTEST(httpp_dotenv, double_quotes_turn_the_escapes_into_characters) {
+    const pairs got = dotenv::parse("A=\"line1\\nline2\\t\\\"q\\\" \\\\ \\$X \\z # kept\"\n");
+    ASSERT_STREQ("line1\nline2\t\"q\" \\ $X \\z # kept", value_of(got, "A").c_str());
+}
+
+UTEST(httpp_dotenv, text_after_a_closing_quote_may_only_be_a_comment) {
+    ASSERT_STREQ("v", value_of(dotenv::parse("A='v'   # fine\n"), "A").c_str());
+    ASSERT_TRUE(error_of([] { dotenv::parse("A='v' junk\n"); }).find("line 1") == 0);
+}
+
+UTEST(httpp_dotenv, expansion_uses_earlier_lines_then_the_environment_then_the_default) {
+    env::scope from_env("HTTPP_TEST_DOTENV_ENV", "e");
+    env::scope unset_one("HTTPP_TEST_DOTENV_NONE");
+    const pairs got = dotenv::parse(
+        "A=1\n"
+        "B=${A}2\n"
+        "C=${HTTPP_TEST_DOTENV_ENV}!\n"
+        "D=${HTTPP_TEST_DOTENV_NONE:-fallback}\n"
+        "E=[${HTTPP_TEST_DOTENV_NONE}]\n"
+        "F=\"${A}-${B}\"\n"
+        "G=$A\n"
+        "H=${LATER}\n"
+        "LATER=x\n");
+    ASSERT_STREQ("12", value_of(got, "B").c_str());
+    ASSERT_STREQ("e!", value_of(got, "C").c_str());
+    ASSERT_STREQ("fallback", value_of(got, "D").c_str());
+    ASSERT_STREQ("[]", value_of(got, "E").c_str());
+    ASSERT_STREQ("1-12", value_of(got, "F").c_str());
+    ASSERT_STREQ("$A", value_of(got, "G").c_str()); // no braces: not expanded
+    ASSERT_STREQ("", value_of(got, "H").c_str());   // a later line is not visible yet
+}
+
+UTEST(httpp_dotenv, a_malformed_line_throws_and_names_the_line) {
+    ASSERT_TRUE(error_of([] { dotenv::parse("A=1\nJUSTAKEY\n"); }).find("line 2") == 0);
+    ASSERT_TRUE(error_of([] { dotenv::parse("=value\n"); }).find("line 1") == 0);
+    ASSERT_TRUE(error_of([] { dotenv::parse("1A=x\n"); }).find("line 1") == 0);
+    ASSERT_TRUE(error_of([] { dotenv::parse("A=\"never closed\n"); }).find("line 1") == 0);
+    ASSERT_TRUE(error_of([] { dotenv::parse("\nA='never closed\n"); }).find("line 2") == 0);
+    ASSERT_TRUE(error_of([] { dotenv::parse("A=${OPEN\n"); }).find("line 1") == 0);
+}
+
+UTEST(httpp_dotenv, apply_keeps_what_is_set_unless_asked_to_override) {
+    env::scope kept("HTTPP_TEST_DOTENV_KEPT", "from env");
+    env::scope fresh("HTTPP_TEST_DOTENV_FRESH");
+    const std::string text = "HTTPP_TEST_DOTENV_KEPT=from file\nHTTPP_TEST_DOTENV_FRESH=new\n";
+    ASSERT_EQ(1u, dotenv::apply(text));
+    ASSERT_STREQ("from env", env::get("HTTPP_TEST_DOTENV_KEPT")->c_str());
+    ASSERT_STREQ("new", env::get("HTTPP_TEST_DOTENV_FRESH")->c_str());
+
+    ASSERT_EQ(2u, dotenv::apply(text, true));
+    ASSERT_STREQ("from file", env::get("HTTPP_TEST_DOTENV_KEPT")->c_str());
+}
+
+UTEST(httpp_dotenv, a_variable_keeps_one_value_for_the_whole_file) {
+    // without override the environment wins, and a later ${} sees that same value; with override the file wins, and it sees the file's
+    env::scope base("HTTPP_TEST_DOTENV_BASE", "env");
+    env::scope derived("HTTPP_TEST_DOTENV_DERIVED");
+    const std::string text = "HTTPP_TEST_DOTENV_BASE=file\nHTTPP_TEST_DOTENV_DERIVED=${HTTPP_TEST_DOTENV_BASE}/x\n";
+    dotenv::apply(text);
+    ASSERT_STREQ("env/x", env::get("HTTPP_TEST_DOTENV_DERIVED")->c_str());
+    env::unset("HTTPP_TEST_DOTENV_DERIVED");
+    dotenv::apply(text, true);
+    ASSERT_STREQ("file/x", env::get("HTTPP_TEST_DOTENV_DERIVED")->c_str());
+}
+
+UTEST(httpp_dotenv, nothing_is_applied_when_a_line_is_malformed) {
+    env::scope first("HTTPP_TEST_DOTENV_FIRST");
+    ASSERT_FALSE(error_of([] { dotenv::apply("HTTPP_TEST_DOTENV_FIRST=1\nbroken line\n"); }).empty());
+    ASSERT_FALSE(env::get("HTTPP_TEST_DOTENV_FIRST").has_value());
+}
+
+UTEST(httpp_dotenv, load_reads_a_file_and_says_false_when_there_is_none) {
+    temp_path dir("httpp_dotenv_");
+    env::scope loaded("HTTPP_TEST_DOTENV_LOADED");
+    ASSERT_FALSE(dotenv::load(dir / ".env"));
+    (dir / ".env").write_text("HTTPP_TEST_DOTENV_LOADED=yes\n");
+    ASSERT_TRUE(dotenv::load(dir / ".env"));
+    ASSERT_STREQ("yes", env::get("HTTPP_TEST_DOTENV_LOADED")->c_str());
+}
+
+UTEST(httpp_dotenv, load_throws_for_a_bad_line_in_a_file_that_is_there) {
+    temp_path dir("httpp_dotenv_");
+    (dir / ".env").write_text("not an assignment\n");
+    ASSERT_TRUE(error_of([&] { dotenv::load(dir / ".env"); }).find("line 1") != std::string::npos);
+}
+
+UTEST(httpp_dotenv, find_walks_up_and_gives_an_empty_path_when_there_is_none) {
+    temp_path dir("httpp_dotenv_");
+    const httpp::path deep = dir / "a" / "b";
+    ASSERT_TRUE(deep.mkdirs());
+    ASSERT_TRUE(dotenv::find(deep, ".httpp_no_such_dotenv_name").empty());
+    (dir / "a" / ".httpp_dotenv_test").write_text("X=1\n");
+    ASSERT_TRUE(dotenv::find(deep, ".httpp_dotenv_test") == dir / "a" / ".httpp_dotenv_test");
+    (deep / ".httpp_dotenv_test").write_text("X=2\n");
+    ASSERT_TRUE(dotenv::find(deep, ".httpp_dotenv_test") == deep / ".httpp_dotenv_test"); // the nearest one
+}
+
 UTEST(httpp_color, no_color_and_force_color_decide_before_the_terminal_does) {
     env::scope no_color("NO_COLOR"), force_color("FORCE_COLOR"), term("TERM"); // all three removed here, given back at the end
     ASSERT_FALSE(httpp::supports_color(nullptr));

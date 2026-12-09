@@ -107,6 +107,213 @@ bool scope::restore() {
 
 } // namespace httpp::env
 
+// ---- .env files (ADR-0129) ----------------------------------------------------------------------------------------------------
+
+namespace httpp::dotenv {
+
+namespace {
+
+// A value is kept as pieces until it is rendered: the text of a piece is literal, or the name of a variable to look up (with the text to use
+// when it is not set or empty). Escapes are turned into characters while the pieces are made, so a `\$` can never be mistaken for a `${` later.
+struct piece {
+    std::string text;
+    bool variable = false;
+    std::string fallback;
+};
+
+struct assignment {
+    std::string key;
+    std::vector<piece> pieces;
+};
+
+[[noreturn]] void fail(std::size_t line, const std::string& what) { throw std::runtime_error("line " + std::to_string(line) + ": " + what); }
+
+bool is_blank(char c) { return c == ' ' || c == '\t'; }
+bool is_name_start(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+bool is_name_char(char c) { return is_name_start(c) || (c >= '0' && c <= '9'); }
+
+bool is_name(const std::string& text) {
+    if (text.empty() || !is_name_start(text[0])) return false;
+    for (char c : text)
+        if (!is_name_char(c)) return false;
+    return true;
+}
+
+// `text` as pieces: `${NAME}` and `${NAME:-default}` become variable pieces; with `escapes` (double quotes) a backslash escape becomes its character.
+std::vector<piece> make_pieces(const std::string& text, bool escapes, std::size_t line) {
+    std::vector<piece> pieces;
+    std::string literal;
+    auto flush = [&] {
+        if (literal.empty()) return;
+        pieces.push_back(piece{std::move(literal), false, std::string()});
+        literal.clear();
+    };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (escapes && c == '\\' && i + 1 < text.size()) {
+            const char next = text[i + 1];
+            const char* from = "nrt\"\\$";
+            const char* to = "\n\r\t\"\\$";
+            const char* hit = std::strchr(from, next);
+            if (next != '\0' && hit) {
+                literal += to[hit - from];
+                ++i;
+            } else {
+                literal += '\\'; // an escape we do not know stays as written; the next character is read on its own
+            }
+        } else if (c == '$' && i + 1 < text.size() && text[i + 1] == '{') {
+            const std::size_t close = text.find('}', i + 2);
+            if (close == std::string::npos) fail(line, "'${' is not closed by '}'");
+            const std::string inner = text.substr(i + 2, close - (i + 2));
+            const std::size_t dash = inner.find(":-");
+            piece variable;
+            variable.variable = true;
+            variable.text = dash == std::string::npos ? inner : inner.substr(0, dash);
+            if (dash != std::string::npos) variable.fallback = inner.substr(dash + 2);
+            if (!is_name(variable.text)) fail(line, "'${" + inner + "}' does not name a variable");
+            flush();
+            pieces.push_back(std::move(variable));
+            i = close;
+        } else {
+            literal += c;
+        }
+    }
+    flush();
+    return pieces;
+}
+
+// After a value: only blanks, or a comment, may follow.
+void expect_end(const std::string& row, std::size_t pos, std::size_t line) {
+    while (pos < row.size() && is_blank(row[pos])) ++pos;
+    if (pos < row.size() && row[pos] != '#') fail(line, "unexpected text after the closing quote");
+}
+
+// Reads the whole text before anything is applied, so a bad line leaves the environment alone.
+std::vector<assignment> scan(const std::string& text) {
+    std::vector<assignment> assignments;
+    std::size_t line = 0;
+    std::size_t begin = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; // a UTF-8 byte order mark
+    while (begin <= text.size()) {
+        std::size_t end = text.find('\n', begin);
+        if (end == std::string::npos) end = text.size();
+        std::string row = text.substr(begin, end - begin);
+        begin = end + 1;
+        ++line;
+        if (!row.empty() && row.back() == '\r') row.pop_back();
+
+        std::size_t pos = 0;
+        while (pos < row.size() && is_blank(row[pos])) ++pos;
+        if (pos == row.size() || row[pos] == '#') continue;
+
+        if (row.compare(pos, 6, "export") == 0 && pos + 6 < row.size() && is_blank(row[pos + 6])) { // `export KEY=value`
+            pos += 6;
+            while (pos < row.size() && is_blank(row[pos])) ++pos;
+        }
+
+        const std::size_t key_start = pos;
+        while (pos < row.size() && is_name_char(row[pos])) ++pos;
+        const std::string key = row.substr(key_start, pos - key_start);
+        if (!is_name(key)) fail(line, "expected a variable name (letters, digits and '_', not starting with a digit)");
+        while (pos < row.size() && is_blank(row[pos])) ++pos;
+        if (pos == row.size() || row[pos] != '=') fail(line, "expected '=' after '" + key + "'");
+        ++pos;
+        while (pos < row.size() && is_blank(row[pos])) ++pos;
+
+        assignment item;
+        item.key = key;
+        if (pos < row.size() && row[pos] == '\'') { // literal
+            const std::size_t close = row.find('\'', pos + 1);
+            if (close == std::string::npos) fail(line, "single quote is not closed (a value is one line; use \\n inside double quotes)");
+            const std::string value = row.substr(pos + 1, close - pos - 1);
+            if (!value.empty()) item.pieces.push_back(piece{value, false, std::string()});
+            expect_end(row, close + 1, line);
+        } else if (pos < row.size() && row[pos] == '"') {
+            std::size_t close = pos + 1;
+            while (close < row.size() && row[close] != '"') close += row[close] == '\\' ? 2 : 1;
+            if (close >= row.size()) fail(line, "double quote is not closed (a value is one line; use \\n inside double quotes)");
+            item.pieces = make_pieces(row.substr(pos + 1, close - pos - 1), true, line);
+            expect_end(row, close + 1, line);
+        } else {
+            std::size_t stop = pos;
+            while (stop < row.size() && !(row[stop] == '#' && stop > 0 && is_blank(row[stop - 1]))) ++stop; // " #" starts a comment
+            while (stop > pos && is_blank(row[stop - 1])) --stop;
+            item.pieces = make_pieces(row.substr(pos, stop - pos), false, line);
+        }
+        assignments.push_back(std::move(item));
+    }
+    return assignments;
+}
+
+// The text of a value, with each variable piece looked up through `lookup`.
+template <class Lookup> std::string render(const std::vector<piece>& pieces, Lookup&& lookup) {
+    std::string out;
+    for (const piece& p : pieces) {
+        if (!p.variable) {
+            out += p.text;
+            continue;
+        }
+        const std::optional<std::string> found = lookup(p.text);
+        if (found && !found->empty()) out += *found;
+        else out += p.fallback; // not set or empty: the default, else nothing
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, std::string>> parse(const std::string& text) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const assignment& item : scan(text)) {
+        std::string value = render(item.pieces, [&](const std::string& name) -> std::optional<std::string> {
+            for (auto it = out.rbegin(); it != out.rend(); ++it) // the earlier lines of this text first
+                if (it->first == name) return it->second;
+            return env::get(name);
+        });
+        out.emplace_back(item.key, std::move(value));
+    }
+    return out;
+}
+
+std::size_t apply(const std::string& text, bool override_existing) {
+    const std::vector<assignment> assignments = scan(text); // a bad line throws here, before the first variable is touched
+    std::vector<std::string> written; // the variables this call has set: a second line for one of them replaces the first
+    for (const assignment& item : assignments) {
+        const bool mine = std::find(written.begin(), written.end(), item.key) != written.end();
+        if (!mine && !override_existing && env::get(item.key)) continue; // set before this call: it stays
+        // The environment already holds what each earlier line of the file ended up as (its own value, or the one that was kept), so it is the
+        // only place to look: a variable then has one value for the whole file.
+        const std::string value = render(item.pieces, [](const std::string& name) { return env::get(name); });
+        if (!env::set(item.key, value)) throw std::runtime_error("cannot set the variable " + item.key);
+        if (!mine) written.push_back(item.key);
+    }
+    return written.size();
+}
+
+bool load(const path& file, bool override_existing) {
+    if (!file.is_file()) return false;
+    const std::string text = file.read_text(); // throws std::runtime_error when it cannot be read
+    try {
+        apply(text, override_existing);
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error(file.str() + ": " + e.what());
+    }
+    return true;
+}
+
+path find(const path& start, const std::string& name) {
+    path dir = start.absolute();
+    for (;;) {
+        const path candidate = dir / name;
+        if (candidate.is_file()) return candidate;
+        if (dir.is_root() || dir.empty()) return path();
+        const path above = dir.parent();
+        if (above == dir) return path();
+        dir = above;
+    }
+}
+
+} // namespace httpp::dotenv
+
 // ---- SHA-256 (FIPS 180-4) ------------------------------------------------------------------------------------------------------
 
 namespace httpp {

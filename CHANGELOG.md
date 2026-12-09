@@ -20,6 +20,9 @@ such changes are listed under **Changed**).
 
 ### Added
 
+- **`httpp::dotenv` (ADR-0129), in `httpp_utils` next to `httpp::env`.** `dotenv::load(dotenv::find())` puts a `.env` file into the environment (`KEY=value`, `export`, quotes,
+  `${VAR}` and `${VAR:-default}`); a variable that is already set stays unless `override_existing` is true. `parse(text)` and `apply(text)` do the same for a string. A malformed line
+  throws with its line number.
 - **`httpp curl` takes `-G/--get`, `--data-urlencode`, `-r/--range`, `--max-filesize`, `--url` and `-N` (ADR-0124).** `-G` puts the data in the query
   string (with liburlparser's `append_query`: the `liburlparser` submodule must be at a commit that has it); `--data-urlencode` has curl's five
   forms and is joined with `-d` in command-line order; `--max-filesize` fails with exit code 63.
