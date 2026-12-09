@@ -318,7 +318,11 @@ apply_optimization_flags(httpp_core)
 # because the macOS 10.13 target does not have it.
 option(HTTPP_BUILD_CLI "Build the httpp command line" ON)
 if(HTTPP_BUILD_CLI)
-    add_executable(httpp_cli ${PROJECT_SOURCE_DIR}/src/cli/httpp_cli.cpp)
+    add_executable(httpp_cli
+        ${PROJECT_SOURCE_DIR}/src/cli/httpp_cli.cpp
+        ${PROJECT_SOURCE_DIR}/src/cli/serve.cpp
+        ${PROJECT_SOURCE_DIR}/src/cli/download.cpp
+        ${PROJECT_SOURCE_DIR}/src/cli/curl_command.cpp)
     set_target_properties(httpp_cli PROPERTIES
         OUTPUT_NAME httpp
         CXX_VISIBILITY_PRESET hidden
