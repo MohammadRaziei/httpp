@@ -92,6 +92,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0127](0127-colors-on-a-terminal.md) | `httpp::supports_color` (`NO_COLOR`, `FORCE_COLOR`, Windows console set-up) for the logger and a colored `httpp --help` | implemented |
 | [0128](0128-one-file-per-native-command.md) | The native commands are one class (`httpp_cli::command`) and one file each; `httpp_cli.cpp` is `main` | implemented |
 | [0129](0129-dotenv-files.md) | `httpp::dotenv` in `httpp_utils`: `parse`, `apply`, `load`, `find` for `.env` files (quotes, `export`, `${VAR}` and `${VAR:-default}`), existing variables win unless asked | written, not compiled or run |
+| [0130](0130-application.md) | `httpp::application`: `run(argc, argv)` with the options every server has (one shared definition with `httpp server` / `httpp browse`), own options, `mount(part)` / `mount(make)` for mountables, `--env-file` | written, not compiled or run |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -102,7 +103,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0130** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0131** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

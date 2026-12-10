@@ -1,7 +1,9 @@
-// `httpp server` and `httpp browse` (ADR-0041, ADR-0128).
+// `httpp server` and `httpp browse` (ADR-0041, ADR-0128). The options they share with every program that serves are in
+// src/core/internal/server_options.hpp (ADR-0130).
 
 #include "command.hpp"
 #include "common.hpp"
+#include "internal/server_options.hpp"
 
 #include "httpp.h"
 #include "httpp/client.hpp"
@@ -63,65 +65,13 @@ std::string absolute_path(const std::string& dir) {
     return real.empty() ? dir : real;
 }
 
-// The native commands log like `httpp py run`: info by default (the listening line, then one line per request), and
-// --log-level changes it (ADR-0011). The library itself stays at warning for listen(); only these commands raise it.
-const std::initializer_list<std::string> k_log_levels = {"trace", "debug", "info", "warning", "error", "off"};
-
-// What `server` and `browse` do once their server is built: set the log level, show the banner, bind (so the address is known), say where it is,
-// then serve until Ctrl+C or SIGTERM. All of it is calls into the library.
-// True for an address that only this computer can reach: "localhost", ::1 and 127.x.x.x.
-bool is_loopback_host(const std::string& host) {
-    return host == "localhost" || host == "::1" || host == "[::1]" || host.compare(0, 4, "127.") == 0;
-}
-
-int run_server(httpp::server& srv, const std::string& what, const std::string& host, int port, double grace, bool banner, const std::string& log_level) {
-    httpp::set_log_level(log_level);  // the option values are checked by CLI11 against k_log_levels
-    // A server on the loopback address is meant for this computer only, yet any web page the user opens can reach it: with DNS rebinding the
-    // page's own name is made to point at 127.0.0.1 and its script then reads every answer as "same origin". The browser still sends that name as
-    // the Host header, so only the names of the loopback address itself are served (the port is not compared). On any other address the names
-    // are not known, so nothing is refused.
-    if (is_loopback_host(host)) {
-        std::string own = host == "::1" ? "[::1]" : host;
-        httpp::trusted_host({"localhost", "127.0.0.1", "[::1]", own}).www_redirect(false).install(srv);
-    }
-    if (banner && log_level != "off") httpp::print_banner();  // a terminal only: a pipe, a log file and a CI run never see it
-    if (!srv.bind(host, port)) return fail("cannot listen on " + host + ":" + std::to_string(port));
-    std::cout << what << " at " << srv.url() << std::endl;
-    return srv.listen_until_signal(std::chrono::milliseconds(static_cast<long long>(grace * 1000.0))) ? 0 : 1;
-}
-
-// HTTPS for the two commands that stay up (server, browse), with the same option names as `httpp run`. The password of an encrypted key
-// can come from the environment so it stays out of the process list.
-struct tls_args {
-    std::string certfile;
-    std::string keyfile;
-    std::string keyfile_password;
-    bool on() const { return !certfile.empty(); }
-};
-
-void add_tls_options(CLI::App* cmd, tls_args& t) {
-    CLI::Validator existing_file = CLI::ExistingFile;
-    existing_file.description("");  // otherwise the help says FILE:FILE
-    auto* cert = cmd->add_option("--ssl-certfile", t.certfile, "Serve https: the certificate chain (PEM, leaf first)")
-                     ->type_name("FILE")->check(existing_file);
-    auto* key = cmd->add_option("--ssl-keyfile", t.keyfile, "The private key (PEM) of --ssl-certfile")
-                    ->type_name("FILE")->check(existing_file);
-    cert->needs(key);
-    key->needs(cert);
-    cmd->add_option("--ssl-keyfile-password", t.keyfile_password, "The password of an encrypted --ssl-keyfile (or set HTTPP_SSL_KEYFILE_PASSWORD, which keeps it out of the process list)")
-        ->type_name("PASSWORD")->envname("HTTPP_SSL_KEYFILE_PASSWORD");
-}
-
+// The address, TLS, shutdown and log options are httpp::detail::server_options (ADR-0130), shared with httpp::application.
 struct server_args {
     std::string directory = ".";
-    std::string host = "0.0.0.0";
-    int port = 8000;
-    double grace = 10;
-    std::string log_level = "info";
+    httpp::detail::server_options net;
     bool hidden = false;
     bool no_dates = false;
-    bool no_banner = false;
-    tls_args tls;
+    server_args() { net.host = "0.0.0.0"; }
 };
 
 int cmd_server(const server_args& a) {
@@ -131,18 +81,16 @@ int cmd_server(const server_args& a) {
         // The same as serve_directory("/", dir), with the two privacy settings: names that start with a dot answer 404 unless --hidden, and
         // --no-dates sends no file times.
         httpp::directory(httpp::path(a.directory)).show_hidden(a.hidden).show_dates(!a.no_dates).mount(srv, "/");
-        if (a.tls.on()) srv.tls(httpp::path(a.tls.certfile), httpp::path(a.tls.keyfile), a.tls.keyfile_password);
+        a.net.apply_tls(srv);
     } catch (const std::exception& e) {
         return fail(e.what());
     }
-    return run_server(srv, "Serving '" + a.directory + "'", a.host, a.port, a.grace, !a.no_banner, a.log_level);
+    return a.net.serve(srv, "Serving '" + a.directory + "'", "httpp");
 }
 
 struct browse_args {
     std::string directory = ".";
-    std::string host = "127.0.0.1";
-    int port = 8000;
-    double grace = 10;
+    httpp::detail::server_options net;
     std::string title = "Files";
     std::string theme = "auto";
     std::string accent;
@@ -150,14 +98,12 @@ struct browse_args {
     std::size_t max_entries = 5000;
     std::string view = "list";
     std::string sort = "name";
-    std::string log_level = "info";
     bool no_search = false;
     bool safe = false;
     bool no_zip = false;
     bool no_powered_by = false;
     bool no_dates = false;
-    bool no_banner = false;
-    tls_args tls;
+    browse_args() { net.host = "127.0.0.1"; }
 };
 
 int cmd_browse(const browse_args& a) {
@@ -172,11 +118,11 @@ int cmd_browse(const browse_args& a) {
         const fb::sort_key sort = a.sort == "size" ? fb::sort_key::size : a.sort == "date" ? fb::sort_key::date : fb::sort_key::name;
         fb(root).title(a.title).theme(theme).accent(a.accent).search(!a.no_search).show_hidden(a.hidden).show_dates(!a.no_dates)
             .max_entries(a.max_entries).layout(view).sort_by(sort).safe_mode(a.safe).zip(!a.no_zip).powered_by(!a.no_powered_by).mount(srv, "/");
-        if (a.tls.on()) srv.tls(httpp::path(a.tls.certfile), httpp::path(a.tls.keyfile), a.tls.keyfile_password);
+        a.net.apply_tls(srv);
     } catch (const std::exception& e) {
         return fail(e.what());
     }
-    return run_server(srv, "Browsing '" + root + "' (read-only)", a.host, a.port, a.grace, !a.no_banner, a.log_level);
+    return a.net.serve(srv, "Browsing '" + root + "' (read-only)", "httpp");
 }
 
 class server_command final : public command {
@@ -187,16 +133,14 @@ protected:
     CLI::App* define(CLI::App& app) override {
     auto* c_server = app.add_subcommand("server", "Serve a directory over HTTP, like `python -m http.server`.");
     c_server->add_option("directory", sv_.directory, "The folder to serve")->capture_default_str();
-    c_server->add_option("--host", sv_.host, "Use 127.0.0.1 to keep it on this computer (the default is every interface, and there is no login)")->capture_default_str();
-    c_server->add_option("--port,-p", sv_.port, "0 lets the system choose a free port (the address printed at start says which)")->check(CLI::Range(0, 65535))->capture_default_str();
+    sv_.net.add_host(c_server, "Use 127.0.0.1 to keep it on this computer (the default is every interface, and there is no login)");
+    sv_.net.add_port(c_server);
     c_server->add_flag("--hidden", sv_.hidden, "Serve names that start with a dot too (otherwise they answer 404)");
     c_server->add_flag("--no-dates", sv_.no_dates, "Send no file times: no Last-Modified and no ETag (every answer says Cache-Control: no-cache)");
-    c_server->add_flag("--no-banner", sv_.no_banner, "Do not print the banner on a terminal");
-    add_tls_options(c_server, sv_.tls);
-    c_server->add_option("--shutdown-timeout", sv_.grace, "On Ctrl+C or SIGTERM, how long requests in progress may take to finish")
-        ->check(CLI::NonNegativeNumber)->capture_default_str()->type_name("SECONDS");
-    c_server->add_option("--log-level", sv_.log_level, "What goes to stderr: info is the address and one line per request, off is nothing")
-        ->check(CLI::IsMember(k_log_levels))->capture_default_str();
+    sv_.net.add_no_banner(c_server);
+    sv_.net.add_tls(c_server);
+    sv_.net.add_shutdown_timeout(c_server);
+    sv_.net.add_log_level(c_server);
         return c_server;
     }
 
@@ -212,8 +156,8 @@ protected:
     CLI::App* define(CLI::App& app) override {
     auto* c_browse = app.add_subcommand("browse", "Browse a directory in the web browser (read-only: list, open, download).");
     c_browse->add_option("directory", b_.directory, "The folder to browse")->capture_default_str();
-    c_browse->add_option("--host", b_.host, "Use 0.0.0.0 to share on every interface (there is no login)")->capture_default_str();
-    c_browse->add_option("--port,-p", b_.port, "0 lets the system choose a free port (the address printed at start says which)")->check(CLI::Range(0, 65535))->capture_default_str();
+    b_.net.add_host(c_browse, "Use 0.0.0.0 to share on every interface (there is no login)");
+    b_.net.add_port(c_browse);
     c_browse->add_option("--title", b_.title)->capture_default_str();
     c_browse->add_option("--theme", b_.theme)->check(CLI::IsMember({"auto", "light", "dark"}))->capture_default_str();
     c_browse->add_option("--accent", b_.accent, "Accent colour")->type_name("#RRGGBB");
@@ -222,16 +166,14 @@ protected:
     c_browse->add_flag("--safe", b_.safe, "Only download html and svg files, never show them (default: shown, sandboxed so no script runs and nothing outside is fetched)");
     c_browse->add_flag("--no-zip", b_.no_zip, "Do not offer selecting files and downloading them as one ZIP (it is on here; the library default is off)");
     c_browse->add_flag("--no-dates", b_.no_dates, "Show and send no file times: no Modified column, no sort by date, no Last-Modified or ETag, ZIP entries dated 1980-01-01");
-    c_browse->add_flag("--no-banner", b_.no_banner, "Do not print the banner on a terminal");
-    add_tls_options(c_browse, b_.tls);
+    b_.net.add_no_banner(c_browse);
+    b_.net.add_tls(c_browse);
     c_browse->add_flag("--no-powered-by", b_.no_powered_by, "Hide the \"Powered by httpp\" line at the bottom of the page");
     c_browse->add_option("--max-entries", b_.max_entries, "Longest folder listing")->check(CLI::PositiveNumber)->capture_default_str()->type_name("N");
     c_browse->add_option("--view", b_.view)->check(CLI::IsMember({"list", "grid"}))->capture_default_str();
     c_browse->add_option("--sort", b_.sort)->check(CLI::IsMember({"name", "size", "date"}))->capture_default_str();
-    c_browse->add_option("--log-level", b_.log_level, "What goes to stderr: info is the address and one line per request, off is nothing")
-        ->check(CLI::IsMember(k_log_levels))->capture_default_str();
-    c_browse->add_option("--shutdown-timeout", b_.grace, "On Ctrl+C or SIGTERM, how long requests in progress may take to finish")
-        ->check(CLI::NonNegativeNumber)->capture_default_str()->type_name("SECONDS");
+    b_.net.add_log_level(c_browse);
+    b_.net.add_shutdown_timeout(c_browse);
         return c_browse;
     }
 

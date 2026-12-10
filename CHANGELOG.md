@@ -20,6 +20,9 @@ such changes are listed under **Changed**).
 
 ### Added
 
+- **`httpp::application` (ADR-0130).** `httpp::application app("name"); app.mount(httpp::swagger("/openapi.json")); return app.run(argc, argv);` is a server program with `--host`, `--port`,
+  `--ssl-certfile/--ssl-keyfile`, `--shutdown-timeout`, `--log-level`, `--no-banner`, `--env-file` and `--help`, the same options as `httpp server` (which now share one definition with it). Parts
+  (`directory`, `file_browser`, `swagger`, your own `mountable`) are mounted with `mount(part[, base])`, or with `mount(make[, base])`, a function called after the command line was read.
 - **`httpp::dotenv` (ADR-0129), in `httpp_utils` next to `httpp::env`.** `dotenv::load(dotenv::find())` puts a `.env` file into the environment (`KEY=value`, `export`, quotes,
   `${VAR}` and `${VAR:-default}`); a variable that is already set stays unless `override_existing` is true. `parse(text)` and `apply(text)` do the same for a string. A malformed line
   throws with its line number.

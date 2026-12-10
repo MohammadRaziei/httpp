@@ -230,7 +230,10 @@ target_include_directories(httpp_core
 target_include_directories(httpp_core PRIVATE ${HTTPP_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/src/utils)  # src/utils: internal/logging.hpp
 target_include_directories(httpp_core SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/CLI11  # src/core/application.cpp (ADR-0130); never in a public header
 )
+# CLI11 without std::filesystem: the macOS 10.13 target does not have it (the same switch as httpp_cli below).
+target_compile_definitions(httpp_core PRIVATE CLI11_HAS_FILESYSTEM=0)
 
 find_package(Threads REQUIRED)
 target_link_libraries(httpp_core PUBLIC Threads::Threads)
