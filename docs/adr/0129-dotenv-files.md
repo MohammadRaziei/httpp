@@ -1,6 +1,6 @@
 # ADR-0129: `httpp::dotenv`: `.env` files in `httpp_utils`
 
-Status: written, not compiled and not run (see Consequences)
+Status: implemented (CI green on c48bdeb, 2026-12-10)
 
 ## Context
 
@@ -43,10 +43,8 @@ The owner asked whether `httpp::dotenv` is a good idea, and then decided where i
 
 ## Consequences
 
-- **Not verified:** this change was written without compiling or running anything (the owner is working on the same tree). The tests in `tests/cpp/test_utils.cpp` (`httpp_dotenv`)
-  were written first and are the thing to run: `--filter='httpp_dotenv*'`. The Windows path is the one of `httpp::env` (an empty value removes a variable there).
 - `${}` against a variable that `env::set` could not set (cannot happen for a name the scanner accepted) would throw `cannot set the variable`.
-- No effect on any existing code path: nothing calls `dotenv` yet.
+- Used by `httpp::application` (ADR-0130) for `--env-file`; nothing else calls it, so no existing code path changed.
 
 ## Related
 

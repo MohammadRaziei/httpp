@@ -1,6 +1,6 @@
 # ADR-0130: `httpp::application`: argc/argv, the standard server options, and mountable parts
 
-Status: written, not compiled and not run (see Consequences)
+Status: implemented (CI green on c48bdeb, 2026-12-10)
 
 ## Context
 
@@ -52,11 +52,8 @@ The owner proposed a class that takes `argc` and `argv`, like `QApplication` or 
 
 ## Consequences
 
-- **Not verified:** this was written without compiling or running anything (the owner is working on the same tree). Both the new tests (`tests/cpp/test_application.cpp`, `--filter='httpp_application*'`)
-  and the refactored `serve.cpp` need a first build; `httpp server --help` and `httpp browse --help` should be compared with the output of the build before this change (the order and the text of the
-  options were kept).
 - `httpp_core` now compiles CLI11 in one translation unit (`CLI11_HAS_FILESYSTEM=0`, the same switch as `httpp_cli`), which adds to its build time but to nothing a user compiles.
-- Windows: `httpp::dotenv` and the signal handling are the ones of ADR-0129 and `listen_until_signal`; not run there.
+- Windows and macOS: `httpp::dotenv` and the signal handling are the ones of ADR-0129 and `listen_until_signal`; covered by CI only, nothing was run there by hand.
 - `httpp::application` is not in `httpp.h` (neither are `file_browser`, `swagger` and `middleware`).
 
 ## Related

@@ -7,6 +7,8 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
 ### Changed
 
 - **The native `httpp` no longer starts a Python for `py` (ADR-0126).** `httpp py ...` on the executable alone (an SDK install) says the py commands only exist in
@@ -694,7 +696,9 @@ First release.
 - Single umbrella header `include/httpp.h` that carries the version, and `version.py` for tagging and releases.
 - CMake and wheels workflows in CI.
 
-[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/MohammadRaziei/httpp/compare/v0.10.1...v0.11.0
+[0.10.1]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/MohammadRaziei/httpp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MohammadRaziei/httpp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/MohammadRaziei/httpp/compare/v0.8.0...v0.8.1
