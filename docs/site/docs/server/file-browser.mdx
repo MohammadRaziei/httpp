@@ -135,6 +135,8 @@ httpp curl http://127.0.0.1:8000/files/raw/a.txt
 
 The header is `httpp/file_browser.hpp`. It is not part of `httpp.h`, so include it yourself, as the example does.
 
+In a program that is started from a command line, [`httpp::application`](application.mdx) mounts it for you: `app.mount(httpp::file_browser(root), "/files")`.
+
 </Only>
 
 ### What it serves

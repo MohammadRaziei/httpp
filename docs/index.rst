@@ -2,7 +2,7 @@ httpp
 =====
 
 httpp is a C++ HTTP library (server, client, downloads, progress bars, URL helpers) with a Python layer on top.
-The user documentation is the ``README.md`` in the repository root and the examples under ``examples/``.
+The user documentation is the site under ``docs/site/`` (Docusaurus), the ``README.md`` in the repository root and the examples under ``examples/``.
 
 Project documents (Markdown, in this directory):
 

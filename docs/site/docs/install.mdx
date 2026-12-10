@@ -45,7 +45,7 @@ add_executable(app main.cpp)
 target_link_libraries(app PRIVATE httpp::httpp_core)
 ```
 
-The project's own install test (`tests/cmake/consumer_project`) uses the same pattern, with `httpp.get_cmake_dir()` called from Python. In your code, `#include <httpp.h>` is the only header you need.
+The project's own install test (`tests/cmake/consumer_project`) uses the same pattern, with `httpp.get_cmake_dir()` called from Python. In your code, `#include <httpp.h>` covers the server, the client and downloads. A few parts have a header of their own and are not in it (for example `httpp/application.hpp`, `httpp/file_browser.hpp` and `httpp/swagger.hpp`); the page of each says so.
 
 **From source.** You need CMake 3.21 or newer and a C++17 compiler. Clone with the submodules:
 

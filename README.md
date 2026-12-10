@@ -37,7 +37,7 @@ installed system-wide (no `apt`, `brew` or `choco`).
 - [Install](#install)
 - [Python](#python) (the client is under [Sessions and async](#sessions-and-async))
   - [Serving: routes](#serving-routes) · [Handler reference](#handler-reference) · [`def` or `async def`](#def-or-async-def) · [Routers](#routers) · [Forms and uploads](#forms-and-uploads) · [`response` and background work](#the-response-argument-and-background-work) · [Streaming and files](#streaming-and-files) · [File browser](#a-read-only-file-browser) · [Settings](#settings) · [Hooks and error handling](#hooks-and-error-handling) · [Free-threaded Python](#free-threaded-python-313t-314t) · [Command line](#command-line) · [Running the server](#running-the-server) · [Sessions and async](#sessions-and-async) · [Testing your app](#testing-your-app) · [TLS](#tls-https-wss) · [Middleware](#middleware)
-- [C++](#c)
+- [C++](#c) · [A program with a command line](#a-program-with-a-command-line) · [`.env` files](#env-files)
 - [Build from source](#build-from-source)
 - [Status](#status)
 - [Logging](#logging)
@@ -658,8 +658,8 @@ int main() {
 }
 ```
 
-Build it with the package that `pip install httpp` put in your Python environment (`httpp::core` is the HTTP stack, `httpp::utils` only
-logging, `path` and the progress bar):
+Build it with the package that `pip install httpp` put in your Python environment (`httpp::core` is the HTTP stack; `httpp::utils` is the base library without it: logging, `path`, the progress bar, SHA-256,
+environment variables and `.env` files, terminal colors):
 
 ```cmake
 cmake_minimum_required(VERSION 3.21)
@@ -679,6 +679,48 @@ The rest of the API follows the Python names: hooks, routers, middleware, WebSoc
 streaming, TLS, `request` with retries and `save_to`. Every topic has a C++ and a Python version in [`examples/`](examples/), which
 `tests/python/test_examples.py` builds and runs, and the headers in [`include/httpp/`](include/httpp/) are commented. The same
 `httpp` command that the wheel installs is a native program ([Command line](#command-line)).
+
+`#include <httpp.h>` covers the server, the client and downloads. A few parts have a header of their own and are not in it:
+`httpp/application.hpp`, `httpp/file_browser.hpp`, `httpp/swagger.hpp`, `httpp/middleware.hpp` and `httpp/utils.hpp`.
+
+### A program with a command line
+
+`httpp::application` is the `main()` of a server: it reads `argc` and `argv`, gives the program the options that every server has (the
+same as `httpp server` and `httpp browse`, defined once), mounts the parts you hand it, and serves until Ctrl+C or SIGTERM.
+
+```cpp
+#include <httpp/application.hpp>
+#include <httpp/swagger.hpp>
+
+int main(int argc, char** argv) {
+    httpp::application app("myapp", "A small service.");
+    app.server().get("/ping", [](const httpp::server_request&, httpp::response& res) { res.body = "pong"; });
+    app.mount(httpp::swagger("/openapi.json"));         // under the base its class declares: /docs
+    app.mount(httpp::directory("public"), "/static");   // or under a base of your own
+    return app.run(argc, argv);
+}
+```
+
+`./myapp --port 9000 --log-level debug` and `./myapp --help` work with no more code. The options are `--host` (default `127.0.0.1`),
+`--port`/`-p` (8000, `0` for a free port), `--ssl-certfile`, `--ssl-keyfile`, `--ssl-keyfile-password`, `--shutdown-timeout`,
+`--log-level`, `--no-banner`, `--env-file` and `--help` (`--version` when the program called `version("1.2.3")`). On the default address
+only this computer can reach the server, and only requests addressed to a loopback name are served (the guard of `httpp browse` against
+DNS rebinding); `--host 0.0.0.0` turns both off. `run` returns the exit code for `main`: 0 for a normal stop, `--help` or `--version`,
+1 when it could not start, 2 for a wrong command line.
+
+Options of the program itself: `app.option("--db", db, "help")` (a `std::string`, `int` or `double` variable) and
+`app.flag("--verbose", verbose, "help")`. Mountable parts (`directory`, `file_browser`, `swagger`, or a class of your own that derives from
+`httpp::mountable`): `app.mount(part)` uses the base the class declares, `app.mount(part, "/base")` names one, and
+`app.mount([&] { return httpp::file_browser(root); }, "/files")` takes a function that is called after the command line was read, so a part
+can depend on an option. The whole page, with the tables, is [A program with a command line](https://mohammadraziei.github.io/httpp/docs/server/application/).
+
+### `.env` files
+
+`httpp::dotenv` (in `httpp/utils.hpp`, next to `httpp::env`) puts a `.env` file into the environment: `dotenv::load(dotenv::find())` reads the
+nearest `.env` from the current folder upward, and a variable that is already set stays unless you pass `true` as the second argument.
+`dotenv::parse(text)` gives the pairs without touching the environment. It reads `NAME=value`, `export NAME=value`, `#` comments, `'literal'`
+and `"escaped\n"` values, and `${NAME}` and `${NAME:-default}`; a bad line throws `std::runtime_error` with its line number. `httpp::application`
+takes `--env-file FILE`, and `app.dotenv()` also reads the nearest `.env`. Python has `os.environ` and `python-dotenv` for this.
 
 ## Build from source
 

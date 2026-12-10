@@ -1,0 +1,147 @@
+---
+id: application
+title: A program with a command line
+---
+
+import Grid from '@site/src/components/Grid';
+import Only from '@site/src/components/Only';
+
+<Only lang="python">
+
+This page is about C++. In Python the same job is done by `httpp py run main:app`, which has the same `--host`, `--port`, `--ssl-certfile`, `--ssl-keyfile`, `--shutdown-timeout` and `--log-level` options.
+
+</Only>
+
+<Only lang="cpp">
+
+`httpp::application` is the `main()` that every server program ends up writing: it reads `argc` and `argv`, gives the program the options that every server has, mounts the parts you hand it, and serves until `Ctrl+C` or `SIGTERM`. They are the options of `httpp server` and `httpp browse`, defined once for all three.
+
+```cpp
+#include <httpp/application.hpp>
+#include <httpp/swagger.hpp>
+
+int main(int argc, char** argv) {
+    httpp::application app("myapp", "A small service.");
+
+    app.server().get("/ping", [](const httpp::server_request&, httpp::response& res) { res.body = "pong"; });
+    app.mount(httpp::swagger("/openapi.json"));         // under the base its class declares: /docs
+    app.mount(httpp::directory("public"), "/static");   // or under a base of your own
+
+    return app.run(argc, argv);
+}
+```
+
+```bash
+./myapp                          # myapp at http://127.0.0.1:8000/
+./myapp --port 9000 --log-level debug
+./myapp --help
+```
+
+The headers are `httpp/application.hpp` and, for the parts, `httpp/swagger.hpp` and `httpp/file_browser.hpp`. They are not part of `httpp.h`, so include them yourself.
+
+## The options
+
+<Grid
+  head={["Option", "Default", "Meaning"]}
+  rows={[
+    ["`--host ADDRESS`", "`127.0.0.1`", "the address to listen on; `0.0.0.0` is every interface"],
+    ["`--port N`, `-p N`", "`8000`", "`0` lets the system choose a free port; the address line says which"],
+    ["`--ssl-certfile FILE`, `--ssl-keyfile FILE`", "none", "serve `https`; give both (PEM)"],
+    ["`--ssl-keyfile-password PASSWORD`", "none", "for an encrypted key; `HTTPP_SSL_KEYFILE_PASSWORD` keeps it out of the process list"],
+    ["`--shutdown-timeout SECONDS`", "`10`", "how long requests in progress may take to finish on `Ctrl+C` or `SIGTERM`"],
+    ["`--log-level LEVEL`", "`info`", "`trace`, `debug`, `info`, `warning`, `error` or `off`; what goes to stderr"],
+    ["`--no-banner`", "off", "no banner on a terminal (a pipe and a log file never get it)"],
+    ["`--env-file FILE`", "none", "read this `.env` file first (see below); an error if it is missing"],
+    ["`--version`", "none", "only when the program called `version(\"1.2.3\")`"],
+    ["`--help`", "", "the options and the description"],
+  ]}
+/>
+
+`host(address)` and `port(number)` change the defaults of the first two; the command line always wins.
+
+On the default address only this computer can reach the server, and only requests that are addressed to a loopback name (`localhost`, `127.0.0.1`, `[::1]`) are served: a web page that you happen to open cannot make your browser talk to it through DNS rebinding. With `--host 0.0.0.0` (or any other address) that guard is not installed, as with `httpp browse`.
+
+## Options of your own
+
+`option(names, target, help)` reads a value into a `std::string`, an `int` or a `double`, and `flag(names, target, help)` sets a `bool` when the switch is given. The value that the variable holds when you register it is the default, and the help shows it. The variable must stay alive until `run` returns.
+
+```cpp
+std::string db = "app.sqlite";
+int workers = 4;
+bool verbose = false;
+app.option("--db", db, "The database file")
+   .option("--workers,-w", workers, "How many workers")
+   .flag("--verbose", verbose, "Say more");
+```
+
+A name that a standard option already has makes `run` print the reason and return `1`.
+
+## Mounting parts
+
+A part is a `httpp::mountable`: `directory`, `file_browser`, `swagger`, or a class of your own that derives from it. There are four ways to give one to the application:
+
+<Grid
+  head={["Call", "What it does"]}
+  rows={[
+    ["`app.mount(part)`", "mounts it under the base its own class declares (`/docs` for `swagger`, `/` for the others)"],
+    ["`app.mount(part, \"/base\")`", "mounts it under that base"],
+    ["`app.mount(make)`", "`make` is a function that returns the part; it is called after the command line was read"],
+    ["`app.mount(make, \"/base\")`", "the same, under a base"],
+  ]}
+/>
+
+The function form is for a part that depends on an option:
+
+```cpp
+std::string root = ".";
+app.option("--root", root, "The folder to share");
+app.mount([&] { return httpp::file_browser(root).title("Shared"); }, "/files");
+```
+
+Parts are mounted in the order you gave them, before the server listens. A part that refuses (a base without the leading `/`, a folder that does not exist) makes `run` print `myapp: error: ...` and return `1`; nothing is served then. A part and a `make` are copied into the application, so they must be copyable (the parts of httpp are).
+
+## The server, and what happens in `run`
+
+`app.server()` is a handle to the server that `run` serves (see [the server handle](server-handle.mdx)), so routes, hooks and settings are made the usual way. The address, TLS and log level are taken from the command line when `run` starts.
+
+`run` does this, in order: reads the `.env` file when there is one to read, parses the command line, mounts the parts, sets the log level, binds, prints `myapp at http://127.0.0.1:8000/`, calls the function you gave to `after_bind` (if any), and serves. `after_bind` is the place for more output of your own, or for something that needs the address.
+
+It returns the exit code for `main`:
+
+<Grid
+  head={["Code", "Meaning"]}
+  rows={[
+    ["`0`", "a normal stop, or `--help` or `--version`"],
+    ["`1`", "it could not start: the address is in use, a part refused, a TLS file is wrong, the `.env` file is missing or has a bad line"],
+    ["`2`", "the command line is wrong; the reason and the usage went to stderr"],
+  ]}
+/>
+
+Call `run` once. It owns no event loop and no thread of its own (the server does), reads no config file and watches no files.
+
+## `.env` files
+
+`--env-file FILE` loads a file of `NAME=value` lines into the environment before the command line is parsed, so an option can take its value from it (`--ssl-keyfile-password` reads `HTTPP_SSL_KEYFILE_PASSWORD`). With `app.dotenv()` the application also reads the nearest `.env` file from the current folder upward, when there is one. A variable that is already set is kept: the shell, a container or CI wins over the file.
+
+The same code is available on its own, in `httpp/utils.hpp`:
+
+```cpp
+#include <httpp/utils.hpp>
+
+httpp::dotenv::load(httpp::dotenv::find());              // ./.env or the nearest one above; false if there is none
+httpp::dotenv::load(".env.local", true);                 // the file wins over what is already set
+auto pairs = httpp::dotenv::parse("A=1\nB=${A}2\n");     // [("A", "1"), ("B", "12")]; the environment is not touched
+```
+
+The syntax, one assignment to a line:
+
+- blank lines and lines that start with `#` are skipped; `export NAME=value` is accepted; a UTF-8 BOM and CRLF line ends are fine;
+- `NAME` is letters, digits and `_`, and does not start with a digit; spaces around `=` are allowed; `NAME=` is an empty value;
+- an unquoted value ends at the end of the line or at a `#` that has a space before it, so `a#b` stays as it is;
+- `'single quotes'` are literal: nothing is expanded and there are no escapes;
+- `"double quotes"` turn `\n`, `\r`, `\t`, `\"`, `\\` and `\$` into their characters;
+- `${NAME}` and `${NAME:-default}` are replaced in unquoted and double quoted values, by an earlier line of the file, else by the environment; the default is used when the variable is not set or is empty. `$NAME` without braces is not expanded.
+
+A value cannot run over several lines (write `\n` inside double quotes), and a bad line throws `std::runtime_error` that names it (`line 3: ...`, with the file name in front for `load`); nothing is applied then. `httpp::env` (`get`, `set`, `unset`, `scope`) is what `dotenv` uses to change the environment. In Python, `os.environ` and `python-dotenv` do the same job.
+
+</Only>
