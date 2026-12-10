@@ -3,6 +3,9 @@
 > Document status: reviewed against the real code. Anything that is a **goal** and not built yet is marked with 🎯.
 > Anything that was measured says under which conditions. Open decisions are in section 7 and are made **with the project owner**.
 > Accepted decisions are recorded one by one in [docs/adr](adr/README.md).
+>
+> Section 3 (modules and the infrastructure diagram), the request flows in section 4, the route grammar in goal 2 and the server TLS were brought up to date
+> on 2026-12-10 against the code and the ADRs. The rest of the document was not re-reviewed on that date.
 
 ## 1. Vision
 
@@ -25,7 +28,7 @@ The main goal: **remove the layer boundaries**, not optimize them.
 | # | Goal | Success criterion | Current status |
 |---|------|-------------------|----------------|
 | 1 | Remove layer boundaries | From 4 boundaries to 1 thin boundary | In progress. `def` path: one thread hop. `async def` path: see [ADR-0009](adr/0009-hot-path.md) and risk 1 |
-| 2 | Starlette/FastAPI-like API, native on our own engine | Starlette's and (later) FastAPI's tests run on httpp | **Direction set, scope open (risk 4).** A large part of the API is still missing. The C++ router understands only `:name`; the Python layer also accepts `{name}` and `<name>` |
+| 2 | Starlette/FastAPI-like API, native on our own engine | Starlette's and (later) FastAPI's tests run on httpp | **Direction set, scope open (risk 4).** A large part of the API is still missing. Route paths have one grammar in C++ and Python: `{name}`, `{name:int}` and `{name:float}` ([`route_pattern.hpp`](../include/httpp/route_pattern.hpp)); `:name` and `<name>` are errors at registration |
 | 3 | Lightweight | A few MB, not tens of MB | ✅ the Linux wheel is about **1.8 MB** (0.7.0, includes mbedTLS and the Swagger UI bundle, measured with `pip-size`) |
 | 4 | Zero external dependencies | Only vendored files or submodules | ✅ (pip dependencies are allowed at **build time**: `scikit-build-core`, `cython`, `cython-cmake`, `jsonschema`, `jinja2`) |
 | 5 | Cross-platform | ARM/x86, Windows/Linux/macOS | ✅ built and tested in CI on Linux, macOS and Windows (C++ tests run on Linux and macOS; the Python tests run inside every wheel on all three). See [ADR-0015](adr/0015-testing-and-ci.md) |
@@ -49,9 +52,21 @@ The main goal: **remove the layer boundaries**, not optimize them.
 |--------|---------------|---------|----------------|
 | **llhttp** v9.4.3 | HTTP/1.1 parser for server and client | MIT | vendored in `src/third_party/llhttp` (unmodified) |
 | **Asio** (standalone) | event loop and async I/O for server and client | Boost Software License | submodule |
-| **mbedTLS** | TLS for the **client** (the server has no TLS yet 🎯) | Apache-2.0 (dual-licensed with GPL-2.0+) | submodule |
+| **mbedTLS** | TLS for the **client** and the **server** (https and wss, [ADR-0040](adr/0040-server-tls.md)) | Apache-2.0 (dual-licensed with GPL-2.0+) | submodule |
 | **liburlparser** | URLs | n/a | submodule |
+| **CLI11** 2.5.0 | the command line of the `httpp` executable and of `httpp::application` ([ADR-0041](adr/0041-command-line.md), [ADR-0130](adr/0130-application.md)); never in a public header | BSD-3-Clause | vendored single header `src/third_party/CLI11` |
+| **stb_inflate**, **stb_deflate** | gzip and deflate for request and response bodies | MIT or public domain | vendored in `src/third_party` (taken through libstb) |
+| **Swagger UI** (`swagger-ui-bundle.js`, css) | the page of the `swagger` mountable, compiled in ([ADR-0007](adr/0007-openapi-and-swagger.md)) | Apache-2.0 | vendored in `src/third_party/swagger-ui` |
 | libsharedmemory | **candidate** for shared state | MIT | ❌ not chosen or vendored yet (risk 2) |
+
+### The parts of httpp itself
+
+| Part | What it holds | Depends on |
+|------|---------------|------------|
+| `httpp_utils` ([ADR-0086](adr/0086-httpp-utils-base-library.md)) | logging, `path`, `sformat`, the progress bar, SHA-256, environment variables (`httpp::env`), `.env` files (`httpp::dotenv`, [ADR-0129](adr/0129-dotenv-files.md)), terminal colors; no HTTP | the standard library and the OS |
+| `httpp_core` | the server and its engine, the client, downloads, the router, the mountable parts (`directory`, `file_browser`, `swagger`), middleware, WebSocket, and `httpp::application` ([ADR-0130](adr/0130-application.md)) | `httpp_utils`, Asio, llhttp, mbedTLS, liburlparser |
+| `httpp` (the native command, `src/cli`) | `server`, `browse`, `download` and `curl`, one file each ([ADR-0128](adr/0128-one-file-per-native-command.md)) | `httpp_core`, CLI11 |
+| the Python package | the Cython binding and the Python layer (`httpp py run`, the decorators) | `httpp_core`, `httpp_utils` |
 
 > The parser is the same one: `httptools` (which sits under uvicorn) is also built on llhttp. So the speed difference does not come from the parser.
 
@@ -68,12 +83,20 @@ graph TB
     end
 
     subgraph "C++ Core"
-        SRV["server.cpp<br/>router, hooks, static files, worker pool"]
-        ENG["async_server.cpp<br/>Asio + llhttp, keep-alive, pipelining"]
+        SRV["server.cpp, application.cpp<br/>router, hooks, mountables, worker pool"]
+        ENG["async_server.cpp<br/>Asio + llhttp, keep-alive, pipelining, TLS (mbedTLS)"]
         ACLI["async_http.cpp<br/>async client: pool, proxy, TLS (mbedTLS)"]
         SCLI["client.cpp + http_exchange.cpp<br/>sync and async client policy, one engine"]
         DLD["download.cpp<br/>streams into a file on its own engine"]
         SHM["🎯 shared state"]
+    end
+
+    subgraph "httpp_utils"
+        UTL["logging, path, progress, sha256,<br/>env, dotenv, terminal colors"]
+    end
+
+    subgraph "Native command (src/cli)"
+        CLI["httpp server / browse / download / curl<br/>(CLI11)"]
     end
 
     subgraph "OS"
@@ -85,9 +108,13 @@ graph TB
     BIND --> ACLI
     BIND --> SCLI
     BIND --> DLD
+    CLI --> SRV
+    CLI --> SCLI
+    CLI --> DLD
     SRV --> ENG
     ENG --> SOCK
     ACLI --> SOCK
+    SRV --> UTL
     SRV -.-> SHM
 ```
 
@@ -161,7 +188,7 @@ sequenceDiagram
     participant L as asyncio loop (one Python thread)
     participant P as Python handler
 
-    C->>A: bytes (no TLS; the server has no TLS)
+    C->>A: bytes (plain HTTP, or TLS records when the server has a certificate: ADR-0040)
     A->>W: parsed request
     W->>W: route match, before-hook
     alt def route (one hop)
@@ -180,7 +207,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant T as mbedTLS 🎯 server
+    participant T as mbedTLS (server, ADR-0040)
     participant A as Asio
     participant L as llhttp
     participant R as Router (C++)
@@ -200,6 +227,8 @@ sequenceDiagram
     end
     T->>C: encrypted response
 ```
+
+> The TLS step of this diagram exists today (ADR-0040). The static auth and rate limit and the constant response are the goal.
 
 ---
 
