@@ -23,6 +23,7 @@
 #include "httpp/utils.hpp"
 
 #include "command.hpp"
+#include "internal/env_file.hpp"
 #include "common.hpp"
 
 namespace {
@@ -124,6 +125,20 @@ int main(int argc, char** argv) {
         const auto colors = std::make_shared<colored_help>();
         app.formatter(colors);
         for (CLI::App* sub : app.get_subcommands([](CLI::App*) { return true; })) sub->formatter(colors); // all of them, not only the parsed ones
+    }
+
+    // `--env-file` of a command that has it (server, browse) is read before the parser runs: an option can take its value from what the file holds
+    // (ADR-0131). The command is the first word, as `py` and `run` above are.
+    if (argc >= 2) {
+        for (const auto& command : commands) {
+            if (!command->reads_env_file() || command->name() != argv[1]) continue;
+            try {
+                httpp::detail::load_env_file(false, argc, argv);
+            } catch (const std::exception& e) {
+                std::cerr << "httpp: error: " << e.what() << std::endl;
+                return 1;
+            }
+        }
     }
 
     try {

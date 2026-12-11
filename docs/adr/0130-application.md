@@ -45,8 +45,7 @@ The owner proposed a class that takes `argc` and `argv`, like `QApplication` or 
 - **A way for a mountable to declare its own command line options** (a new virtual in `mountable`). It would tie `mountable` to an option vocabulary; the function form of `mount` gives the
   same result, without changing the three parts or the base. It can still be added later if many parts want it.
 - **Reading `.env` always.** A file nobody asked for is a surprise; `dotenv(true)` and `--env-file` are one line each.
-- **Giving `httpp server` and `httpp browse` `--env-file`.** They are not built on `application` (their positional folder and their own options are CLI11 subcommands); the two-phase read needs the top
-  of `main`. A separate decision.
+- **Giving `httpp server` and `httpp browse` `--env-file`.** Left out here and done in ADR-0131: the pre-scan became one shared function, and `main` calls it for the commands that have the option.
 - **`application` for the Python layer.** Python has `httpp run main:app`, and `application` gives the C++ side the same. No binding.
 - **Several runs of one application.** `run` mounts the parts on the server each time; it is documented as once, like `server::listen`.
 

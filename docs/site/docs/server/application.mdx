@@ -4,11 +4,12 @@ title: A program with a command line
 ---
 
 import Grid from '@site/src/components/Grid';
+import Lang from '@site/src/components/Lang';
 import Only from '@site/src/components/Only';
 
 <Only lang="python">
 
-This page is about C++. In Python the same job is done by `httpp py run main:app`, which has the same `--host`, `--port`, `--ssl-certfile`, `--ssl-keyfile`, `--shutdown-timeout` and `--log-level` options.
+The command line of a Python server is `httpp py run main:app`, which has the same `--host`, `--port`, `--ssl-certfile`, `--ssl-keyfile`, `--shutdown-timeout` and `--log-level` options as the C++ `httpp::application` below. The rest of this page is about C++.
 
 </Only>
 
@@ -16,20 +17,11 @@ This page is about C++. In Python the same job is done by `httpp py run main:app
 
 `httpp::application` is the `main()` that every server program ends up writing: it reads `argc` and `argv`, gives the program the options that every server has, mounts the parts you hand it, and serves until `Ctrl+C` or `SIGTERM`. They are the options of `httpp server` and `httpp browse`, defined once for all three.
 
-```cpp
-#include <httpp/application.hpp>
-#include <httpp/swagger.hpp>
+</Only>
 
-int main(int argc, char** argv) {
-    httpp::application app("myapp", "A small service.");
+<Lang name="application" />
 
-    app.server().get("/ping", [](const httpp::server_request&, httpp::response& res) { res.body = "pong"; });
-    app.mount(httpp::swagger("/openapi.json"));         // under the base its class declares: /docs
-    app.mount(httpp::directory("public"), "/static");   // or under a base of your own
-
-    return app.run(argc, argv);
-}
-```
+<Only lang="cpp">
 
 ```bash
 ./myapp                          # myapp at http://127.0.0.1:8000/
@@ -121,7 +113,7 @@ Call `run` once. It owns no event loop and no thread of its own (the server does
 
 ## `.env` files
 
-`--env-file FILE` loads a file of `NAME=value` lines into the environment before the command line is parsed, so an option can take its value from it (`--ssl-keyfile-password` reads `HTTPP_SSL_KEYFILE_PASSWORD`). With `app.dotenv()` the application also reads the nearest `.env` file from the current folder upward, when there is one. A variable that is already set is kept: the shell, a container or CI wins over the file.
+`--env-file FILE` (also an option of `httpp server` and `httpp browse`) loads a file of `NAME=value` lines into the environment before the command line is parsed, so an option can take its value from it (`--ssl-keyfile-password` reads `HTTPP_SSL_KEYFILE_PASSWORD`). With `app.dotenv()` the application also reads the nearest `.env` file from the current folder upward, when there is one. A variable that is already set is kept: the shell, a container or CI wins over the file.
 
 The same code is available on its own, in `httpp/utils.hpp`:
 

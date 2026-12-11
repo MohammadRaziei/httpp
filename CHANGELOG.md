@@ -7,6 +7,13 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- **`--env-file FILE` for `httpp server` and `httpp browse` (ADR-0131).** The file is read before the options are, so an option can take its value from it (the password of an encrypted key, for
+  example); a variable that is already set is kept. A missing or malformed file is exit code 1. `httpp::application` already had the option and now shares the code that reads it.
+- **`examples/application`**: a server with a command line in C++ (`httpp::application`) and its Python twin (`httpp py run main:app`), checked by `tests/python/test_examples.py`, and its page
+  [A program with a command line](https://mohammadraziei.github.io/httpp/docs/server/application/).
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed

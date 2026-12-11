@@ -3,6 +3,7 @@
 // A native command of `httpp` (ADR-0128): it adds its subcommand, options included, to the application, and runs when it was the one parsed.
 
 #include <memory>
+#include <string>
 
 #include "CLI11.hpp"
 
@@ -17,6 +18,12 @@ public:
 
     // True when the command line named this command.
     bool parsed() const { return sub_ != nullptr && sub_->parsed(); }
+
+    // The word that names this command on the command line ("server"), empty before add_to().
+    std::string name() const { return sub_ != nullptr ? sub_->get_name() : std::string(); }
+
+    // True for a command that has --env-file: main() loads the file before the parser runs (ADR-0131).
+    virtual bool reads_env_file() const { return false; }
 
     // Runs the command after the command line was parsed. `argc` is the argc of main (the words typed, the program name included).
     virtual int run(int argc) = 0;

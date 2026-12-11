@@ -1,7 +1,7 @@
 #pragma once
 
 // The command line options that every program which serves has (ADR-0130): the address, the port, the TLS files, the shutdown time, the log
-// level and the banner, and what happens after they are read: log level, the loopback guard, the banner, bind, the address line, listen
+// level, the banner and --env-file (ADR-0131, read by env_file.hpp), and what happens after they are read: log level, the loopback guard, the banner, bind, the address line, listen
 // until a signal. `httpp server`, `httpp browse` and httpp::application all use this one class, so an option has one name, one help text
 // and one meaning everywhere.
 //
@@ -46,6 +46,7 @@ public:
     std::string certfile;
     std::string keyfile;
     std::string keyfile_password;
+    std::string env_file; // read by load_env_file() before the parser runs; here the option only has to exist, to be accepted and shown in the help
 
     // ---- one function for each option, so a command can put them in the order of its own help ----
 
@@ -77,6 +78,10 @@ public:
     void add_shutdown_timeout(CLI::App* cmd) {
         cmd->add_option("--shutdown-timeout", grace, "On Ctrl+C or SIGTERM, how long requests in progress may take to finish")
             ->check(CLI::NonNegativeNumber)->capture_default_str()->type_name("SECONDS");
+    }
+
+    void add_env_file(CLI::App* cmd) {
+        cmd->add_option("--env-file", env_file, "Read this .env file first (a variable that is already set is kept)")->type_name("FILE");
     }
 
     void add_log_level(CLI::App* cmd) {

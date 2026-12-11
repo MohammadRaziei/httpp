@@ -172,6 +172,15 @@ def check_serve_directory(base):
     expect(status == 404, f"a missing file gave {status}")
 
 
+def check_application(base):
+    status, _, body = http("GET", base + "/hello/world")
+    expect((status, body) == (200, "hello world"), f"GET /hello/world gave {status} {body!r}")
+    status, _, body = http("GET", base + "/static/notes.txt")
+    expect((status, body) == (200, "notes"), f"/static/notes.txt gave {status} {body!r}")
+    status, _, _ = http("GET", base + "/static/nope.txt")
+    expect(status == 404, f"a missing file gave {status}")
+
+
 def check_file_browser(base):
     status, h, body = http("GET", base + "/files/")
     expect(status == 200 and "html" in (h.get("Content-Type") or ""), f"/files/ gave {status} {h.get('Content-Type')!r}")
@@ -264,6 +273,7 @@ def check_errors_http_exception(base):
 # files a server example expects in its working folder (the key is the unit)
 FIXTURES = {
     "send_file": {"report.txt": "quarterly numbers\n"},
+    "application": {"public/notes.txt": "notes"},
     "serve_directory": {"public/index.html": "<h1>home</h1>", "public/notes.txt": "notes", "public/.hidden": "dotfile"},
     "file_browser": {"shared/a.txt": "alpha", "shared/sub/b.txt": "beta", "secret.txt": "outside the shared folder"},
     "server_handle": {"public/a.txt": "alpha", "public/.hidden": "dotfile"},
@@ -281,6 +291,7 @@ SERVERS = {
     "hooks": check_hooks,
     "send_file": check_send_file,
     "serve_directory": check_serve_directory,
+    "application": check_application,
     "file_browser": check_file_browser,
     "swagger": check_swagger,
     "swagger/auto_document": check_swagger_auto_document,

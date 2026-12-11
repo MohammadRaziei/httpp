@@ -368,12 +368,16 @@ def test_server_over_https_serves_the_files(httpp_exe, tmp_path, stop_process, c
         stop_process(proc)
 
 
-@pytest.mark.parametrize("how", ["argument", "environment"])
-def test_an_encrypted_key_takes_its_password_from_an_argument_or_the_environment(httpp_exe, tmp_path, stop_process, certs, encrypted_key, how):  # noqa: F811
+@pytest.mark.parametrize("how", ["argument", "environment", "env-file"])
+def test_an_encrypted_key_takes_its_password_from_an_argument_the_environment_or_an_env_file(httpp_exe, tmp_path, stop_process, certs, encrypted_key, how):  # noqa: F811
     cert = certs[0]
     (tmp_path / "hello.txt").write_text("hi there")
     port = free_port()
     flags = ["--ssl-keyfile-password", "pw"] if how == "argument" else []
+    if how == "env-file":  # read before the options are, so the password can come from it (ADR-0131)
+        env_file = tmp_path / "secrets.env"
+        env_file.write_text("HTTPP_SSL_KEYFILE_PASSWORD=pw\n")
+        flags = ["--env-file", str(env_file)]
     env = {**os.environ, **({"HTTPP_SSL_KEYFILE_PASSWORD": "pw"} if how == "environment" else {})}
     proc = subprocess.Popen([*httpp_exe, "server", str(tmp_path), "--host", "127.0.0.1", "--port", str(port), "--ssl-certfile", cert, "--ssl-keyfile", encrypted_key, *flags],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
@@ -382,6 +386,21 @@ def test_an_encrypted_key_takes_its_password_from_an_argument_or_the_environment
         assert _https_get(port, cert, "/hello.txt") == (200, b"hi there")
     finally:
         stop_process(proc)
+
+
+@pytest.mark.parametrize("command", ["server", "browse"])
+def test_env_file_is_in_the_help_and_a_missing_or_malformed_one_is_an_error(httpp_exe, tmp_path, command):
+    assert "--env-file" in run(httpp_exe, command, "--help").stdout
+    r = run(httpp_exe, command, str(tmp_path), "--env-file", str(tmp_path / "none.env"))
+    assert r.returncode == 1 and "cannot find the .env file" in r.stderr, r.stderr
+    (tmp_path / "bad.env").write_text("this is not an assignment\n")
+    r = run(httpp_exe, command, str(tmp_path), "--env-file", str(tmp_path / "bad.env"))
+    assert r.returncode == 1 and "line 1" in r.stderr, r.stderr
+
+
+def test_only_server_and_browse_have_env_file(httpp_exe, tmp_path):
+    r = run(httpp_exe, "curl", "--env-file", str(tmp_path / "none.env"), "http://127.0.0.1:1/")
+    assert r.returncode == 2, r.stderr  # a usage error from the parser: curl has no --env-file, and nothing looked for the file
 
 
 @pytest.mark.parametrize("command", ["server", "browse"])

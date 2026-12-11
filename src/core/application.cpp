@@ -3,6 +3,7 @@
 
 #include "httpp/application.hpp"
 
+#include "internal/env_file.hpp"
 #include "internal/server_options.hpp"
 
 #include "httpp/path.hpp"
@@ -30,32 +31,6 @@ struct application::impl {
         return 1;
     }
 };
-
-namespace {
-
-// Phase one of a run: --env-file is looked for by a parser of its own, because what the file holds must be in the environment before the real
-// parser runs (an option can take its value from a variable, like --ssl-keyfile-password). Everything else is left alone, --help included.
-// A command line this small parser cannot read is left for the real one to report.
-void load_environment(bool read_dotenv, int argc, const char* const* argv) {
-    std::string file;
-    CLI::App early;
-    early.allow_extras();
-    early.set_help_flag(); // no help flag: `--help` belongs to the real parser
-    early.add_option("--env-file", file);
-    try {
-        early.parse(argc, argv);
-    } catch (const CLI::ParseError&) {
-        return;
-    }
-    if (!file.empty()) {
-        if (!httpp::dotenv::load(httpp::path(file))) throw std::runtime_error("cannot find the .env file '" + file + "'");
-    } else if (read_dotenv) {
-        const httpp::path found = httpp::dotenv::find();
-        if (!found.empty()) httpp::dotenv::load(found);
-    }
-}
-
-} // namespace
 
 application::application(std::string name, std::string description) : impl_(std::make_unique<impl>()) {
     if (name.empty()) throw std::invalid_argument("httpp::application: the name is empty");
@@ -137,13 +112,12 @@ int application::run(int argc, const char* const* argv) {
     impl& m = *impl_;
 
     try {
-        load_environment(m.read_dotenv, argc, argv);
+        detail::load_env_file(m.read_dotenv, argc, argv);
     } catch (const std::exception& e) {
         return m.fail(e.what());
     }
 
     CLI::App cli{m.description, m.name};
-    std::string env_file; // read by load_environment(); here it only has to be a known option, so it is accepted and shown in the help
     try {
         if (!m.version.empty()) cli.set_version_flag("--version", m.version);
         for (const auto& add : m.own_options) add(cli);
@@ -153,7 +127,7 @@ int application::run(int argc, const char* const* argv) {
         m.net.add_tls(&cli);
         m.net.add_shutdown_timeout(&cli);
         m.net.add_log_level(&cli);
-        cli.add_option("--env-file", env_file, "Read this .env file first (a variable that is already set is kept)")->type_name("FILE");
+        m.net.add_env_file(&cli);
     } catch (const std::exception& e) { // an option of the program that has the name of another one
         return m.fail(e.what());
     }

@@ -33,7 +33,7 @@ The folder defaults to the current one, and `Ctrl+C` stops it. Each request is l
   ]}
 />
 
-`--no-dates` sends no file times: no `Last-Modified` and no `ETag`, so the files' modified times stay private and a browser always asks again (`Cache-Control: no-cache`). `--shutdown-timeout SECONDS` (default `10`) is how long requests in progress may take to finish on `Ctrl+C`, and `--log-level` (`trace`, `debug`, `info`, `warning`, `error` or `off`, default `info`) says what goes to stderr.
+`--no-dates` sends no file times: no `Last-Modified` and no `ETag`, so the files' modified times stay private and a browser always asks again (`Cache-Control: no-cache`). `--shutdown-timeout SECONDS` (default `10`) is how long requests in progress may take to finish on `Ctrl+C`, and `--log-level` (`trace`, `debug`, `info`, `warning`, `error` or `off`, default `info`) says what goes to stderr. `--env-file FILE` reads a `.env` file first (a variable that is already set is kept), so for example the password of an encrypted key can live in it instead of on the command line.
 
 :::warning
 

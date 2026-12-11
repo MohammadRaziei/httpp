@@ -128,6 +128,7 @@ int cmd_browse(const browse_args& a) {
 class server_command final : public command {
 public:
     int run(int) override { return cmd_server(sv_); }
+    bool reads_env_file() const override { return true; }
 
 protected:
     CLI::App* define(CLI::App& app) override {
@@ -141,6 +142,7 @@ protected:
     sv_.net.add_tls(c_server);
     sv_.net.add_shutdown_timeout(c_server);
     sv_.net.add_log_level(c_server);
+    sv_.net.add_env_file(c_server);
         return c_server;
     }
 
@@ -151,6 +153,7 @@ private:
 class browse_command final : public command {
 public:
     int run(int) override { return cmd_browse(b_); }
+    bool reads_env_file() const override { return true; }
 
 protected:
     CLI::App* define(CLI::App& app) override {
@@ -174,6 +177,7 @@ protected:
     c_browse->add_option("--sort", b_.sort)->check(CLI::IsMember({"name", "size", "date"}))->capture_default_str();
     b_.net.add_log_level(c_browse);
     b_.net.add_shutdown_timeout(c_browse);
+    b_.net.add_env_file(c_browse);
         return c_browse;
     }
 
