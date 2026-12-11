@@ -4,8 +4,8 @@
 > Anything that was measured says under which conditions. Open decisions are in section 7 and are made **with the project owner**.
 > Accepted decisions are recorded one by one in [docs/adr](adr/README.md).
 >
-> Section 3 (modules and the infrastructure diagram), the request flows in section 4, the route grammar in goal 2 and the server TLS were brought up to date
-> on 2026-12-10 against the code and the ADRs. The rest of the document was not re-reviewed on that date.
+> Sections 3 to 7 (modules, layers, request flows, the status of each goal and risk) and the route grammar in goal 2 were brought up to date on 2026-12-10 against the code and the
+> ADRs. The numbers measured at the time of writing (risk 1, risk 8) were not measured again, and the prose of sections 1 and 2 was not re-reviewed.
 
 ## 1. Vision
 
@@ -29,7 +29,7 @@ The main goal: **remove the layer boundaries**, not optimize them.
 |---|------|-------------------|----------------|
 | 1 | Remove layer boundaries | From 4 boundaries to 1 thin boundary | In progress. `def` path: one thread hop. `async def` path: see [ADR-0009](adr/0009-hot-path.md) and risk 1 |
 | 2 | Starlette/FastAPI-like API, native on our own engine | Starlette's and (later) FastAPI's tests run on httpp | **Direction set, scope open (risk 4).** A large part of the API is still missing. Route paths have one grammar in C++ and Python: `{name}`, `{name:int}` and `{name:float}` ([`route_pattern.hpp`](../include/httpp/route_pattern.hpp)); `:name` and `<name>` are errors at registration |
-| 3 | Lightweight | A few MB, not tens of MB | ✅ the Linux wheel is about **1.8 MB** (0.7.0, includes mbedTLS and the Swagger UI bundle, measured with `pip-size`) |
+| 3 | Lightweight | A few MB, not tens of MB | ✅ the Linux wheel is about **3.0 MB** (0.11.0, `cp39-abi3` for x86_64: 2,977,693 bytes; it was 1.8 MB at 0.7.0; it holds mbedTLS, the Swagger UI bundle and the native `httpp` command) |
 | 4 | Zero external dependencies | Only vendored files or submodules | ✅ (pip dependencies are allowed at **build time**: `scikit-build-core`, `cython`, `cython-cmake`, `jsonschema`, `jinja2`) |
 | 5 | Cross-platform | ARM/x86, Windows/Linux/macOS | ✅ built and tested in CI on Linux, macOS and Windows (C++ tests run on Linux and macOS; the Python tests run inside every wheel on all three). See [ADR-0015](adr/0015-testing-and-ci.md) |
 | 6 | Transparent shared state | No Redis, across workers | 🎯 not started |
@@ -159,7 +159,7 @@ graph TB
         HOOKS["Hooks (before/after/error) ✅"]
         CONST["🎯 Const Response"]
         VALID["🎯 Validation (only cases that need no Python)"]
-        AUTH["🎯 Static auth"]
+        AUTH["Middleware: CORS, Basic auth, rate limit ✅"]
         HANDLER["Handler Call ✅"]
     end
 
@@ -172,7 +172,7 @@ graph TB
     ROUTE --> HOOKS
     PROXY -.-> CONST
     PROXY -.-> VALID
-    PROXY -.-> AUTH
+    ROUTE --> AUTH
 ```
 
 > Note: the Python layer is **not thin**. It has real logic (parameter type conversion and the 422 response, adapters, hooks).
@@ -228,7 +228,7 @@ sequenceDiagram
     T->>C: encrypted response
 ```
 
-> The TLS step of this diagram exists today (ADR-0040). The static auth and rate limit and the constant response are the goal.
+> The TLS step (ADR-0040) and the static checks (Basic auth, rate limit, CORS, ADR-0037) exist today. The constant response is the goal.
 
 ---
 
@@ -244,7 +244,8 @@ Every boundary costs something (context switch, copy, GIL). We **remove** the bo
 |------|--------|-------|
 | Static files | ✅ fully in C++ | Python is never called |
 | Constant response (`get_const`) | 🎯 | simple and valuable |
-| Static-token auth, CORS, rate limit | 🎯 | anything that needs no Python logic |
+| CORS, trusted hosts, https redirect, forwarded headers, Basic auth, rate limit | ✅ in C++ ([ADR-0037](adr/0037-middleware-through-use.md)) | installed with `server::use`, no Python call per request |
+| Static-token (bearer) auth | 🎯 | anything else that needs no Python logic |
 | Parameter type validation in C++ | 🎯 low value | a **valid** request still needs a Python `int`; only an **invalid** request avoids the GIL |
 | Build only the fields the handler asked for | ✅ | `RawRequest` shared with C++ and a lazy `ServerRequest`; only the needed path params are built |
 
@@ -277,7 +278,7 @@ graph TB
 ### Principle 4: stay light
 
 - mbedTLS instead of OpenSSL, no external dependency.
-- Measured: the wheel is about 1.8 MB.
+- Measured: the Linux wheel is about 3.0 MB (0.11.0; 1.8 MB at 0.7.0).
 
 ### Principle 5: cross-platform
 
@@ -302,6 +303,7 @@ Each one has an ADR with context, rejected alternatives and consequences: [docs/
 | Multi-process (`--workers`) | fresh processes + `SO_REUSEPORT`, Linux only | `fork` with a shared epoll is not safe | fork |
 | Packaging | `cp39-abi3` + a separate wheel per free-threaded version | no stable ABI for 3.13t/3.14t/3.15t | n/a |
 | API | **native Starlette-like** (FastAPI-like on top), replacing FastAPI/Starlette and uvicorn | owning both layers = no boundary and room for shared memory and declarative work in C++ | running stock FastAPI on an ASGI adapter (keeps the boundary) |
+| Command line | CLI11 (vendored), with the standard server options defined once for `httpp server`, `httpp browse` and `httpp::application` ([ADR-0041](adr/0041-command-line.md), [ADR-0130](adr/0130-application.md)) | one name and one help text for an option everywhere; CLI11 never appears in a public header | a hand-written parser; a copy of the options in every command |
 | HTTP/2 | ❌ no | conflicts with the goals | n/a |
 | gRPC | ❌ no | a separate protocol | n/a |
 
@@ -395,7 +397,7 @@ Success measure: running Starlette's and FastAPI's own tests on httpp (method in
 | C. ASGI adapter for third-party apps | running **real** FastAPI/Starlette on our engine | independent of A and B; translating `scope/receive/send` limits speed; brings the boundary back |
 
 **Suggestion:** finish A and measure with Starlette's tests; then B step by step; C only if an outside user needs it.
-One cheap, risk-free step: support `{id}` next to `:id` in the router.
+One cheap, risk-free step, done: the router takes `{id}` (and `{id:int}`, `{id:float}`; `:id` is now an error, see goal 2).
 
 > Difference from the previous version of this document: it assumed that "compatibility" meant running a FastAPI app on ASGI and clashed with the native direction. That was wrong;
 > the native path is exactly the direction and ASGI is only a side option (C).
@@ -414,7 +416,7 @@ Windows (`CreateFileMapping`) and Linux (`memfd_create`/`shm_open`) differ. This
 
 ### Risk 6: WebSocket backpressure
 
-**Problem:** with a slow client, memory fills up (a simple DoS). WebSocket has not been started yet.
+**Problem:** with a slow client, memory fills up (a simple DoS).
 
 | Option | Advantage | Cost |
 |--------|-----------|------|
@@ -423,12 +425,14 @@ Windows (`CreateFileMapping`) and Linux (`memfd_create`/`shm_open`) differ. This
 | C. No backpressure in the initial phase | development speed | risk, and adding it later is harder |
 
 **Suggestion:** A from the start.
+**Status:** A was chosen and built: a bounded send queue in C++ and bounded per-connection mailboxes in Python, so a slow handler pushes back on the peer ([ADR-0026](adr/0026-websocket.md)).
 
 ### Risk 7: server resource limits (new)
 
 **Problem:** there is no cap on the number of connections (only a backoff when fds run out) and no limit on slow requests (slowloris).
 This is the most important security item, and the slowloris test in `agent.md` **must fail** until it is done.
 **Suggestion:** `max_connections`, a header timeout and a per-route timeout, before WebSocket.
+**Status:** `max_connections` (default 10000, one more gets a 503) and `header_timeout` (default 10 s, the slowloris limit) exist, with the other limits and request checks of the 0.9.0 security review ([ADR-0108](adr/0108-resource-limits-and-request-checks.md)). A per-route timeout was not checked here.
 
 ### Risk 8: free-threaded Python (new)
 
