@@ -948,6 +948,20 @@ def test_curl_v_shows_the_connection_steps_before_the_request(httpp_exe, echo_ap
     assert connected < request < answer  # as curl: the connection first, then what is sent, then what comes back
 
 
+def test_curl_v_shows_the_request_as_it_was_written_and_hides_the_login(httpp_exe, echo_app):
+    with running(echo_app) as url:
+        r = run(httpp_exe, "curl", f"{url}/echo", "-v", "-u", "ada:lovelace", "-H", "Authorization: Bearer topsecret")
+        plain = run(httpp_exe, "curl", f"{url}/echo", "-v", "-d", "a=1")
+    assert r.returncode == 0 and plain.returncode == 0, r.stderr
+    sent = [line for line in r.stderr.splitlines() if line.startswith("> ")]
+    host = url[len("http://"):]
+    assert f"> Host: {host}" in sent  # added by the library, not by the command: it is shown because it is what went out
+    assert any(line.lower().startswith("> authorization: ") and line.endswith("[redacted]") for line in sent)
+    assert "topsecret" not in r.stderr and "lovelace" not in r.stderr
+    assert any(line.startswith("> Content-Length: ") for line in plain.stderr.splitlines())  # a body's length is part of the head
+    assert "> " + "a=1" not in plain.stderr  # the head only, never the body
+
+
 def test_curl_shows_an_endless_answer_as_it_arrives(httpp_exe):
     with endless_server() as host:
         proc = start(httpp_exe, "curl", host)  # no scheme, no -A: it must announce itself as curl to be answered at all

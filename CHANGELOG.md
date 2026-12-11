@@ -9,6 +9,9 @@ such changes are listed under **Changed**).
 
 ### Changed
 
+- **`httpp curl -v` shows the request as it was written (ADR-0133)**: `Host`, `Accept`, `Accept-Encoding`, `Content-Length` and the rest of the head, not only the `-H` headers; the body is not shown. The login of
+  `Authorization` and `Proxy-Authorization` is shown as `[redacted]` (a header given with `-H "Authorization: ..."` used to be printed in full). In C++, `trace_step::sending` now carries that head as its detail
+  (it was empty).
 - **`httpp curl` status line (ADR-0132).** `-i`, `-I`, `-D` and the `<` line of `-v` print `HTTP/1.1 200 OK`, with the standard reason phrase of the code, as curl does; they printed `HTTP/1.1 200`. A code that has
   no standard phrase is shown without one.
 - **`httpp curl -T` (ADR-0132)** no longer sends `Content-Type: application/x-www-form-urlencoded`: the type comes from the file name, and `-H "Content-Type: ..."` overrules it. A server that parses form bodies

@@ -83,6 +83,34 @@ bool same_header_name(const std::string& a, const std::string& b) {
     return true;
 }
 
+// -v: the head of the request as the library wrote it, one "> " line each, ending with a bare ">". The login of Authorization and
+// Proxy-Authorization is not shown (their scheme is): a -v log is the kind of text that gets pasted into a bug report.
+void print_request_head(std::string_view head) {
+    std::size_t pos = 0;
+    while (pos < head.size()) {
+        std::size_t end = head.find("\r\n", pos);
+        if (end == std::string_view::npos) end = head.size();
+        const std::string_view line = head.substr(pos, end - pos);
+        pos = end + 2;
+        if (line.empty()) {
+            std::cerr << ">" << std::endl;
+            continue;
+        }
+        const std::size_t colon = line.find(':');
+        if (colon != std::string_view::npos) {
+            const std::string name(line.substr(0, colon));
+            if (same_header_name(name, "Authorization") || same_header_name(name, "Proxy-Authorization")) {
+                const std::string value = trim_ws(std::string(line.substr(colon + 1)));
+                const std::size_t space = value.find(' ');
+                const std::string scheme = space == std::string::npos ? std::string() : value.substr(0, space + 1);
+                std::cerr << "> " << name << ": " << scheme << "[redacted]\n";
+                continue;
+            }
+        }
+        std::cerr << "> " << line << "\n";
+    }
+}
+
 // Which option a piece of data came from, and the piece: curl joins them all with '&' in the order they stand on the command line.
 enum class data_kind { text, binary, urlencoded };
 struct data_piece {
@@ -441,9 +469,9 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
     }
 
     if (code == 0) {
-        // -v: the request lines are shown when the request is about to be written (after the connection lines, as curl does), not
-        // before anything has happened; a lookup that fails never gets as far as "> GET".
-        std::function<void()> show_request;
+        // -v: the request is shown when it is about to be written (after the connection lines, as curl does), not before anything has
+        // happened; a lookup that fails never gets as far as "> GET". What is shown is the head the library hands to the trace, so it
+        // is what goes out: Host, Accept and the rest included (ADR-0133).
         bool request_shown = false;
         const auto on_trace = [&](httpp::trace_step step, std::string_view detail) {
             switch (step) {
@@ -452,25 +480,12 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
             case httpp::trace_step::reused: std::cerr << "* Re-using the connection to " << detail << "\n"; break;
             case httpp::trace_step::tls_established: std::cerr << "* TLS handshake done (" << detail << ")\n"; break;
             case httpp::trace_step::sending:
-                if (show_request && !request_shown) { request_shown = true; show_request(); } // later hops (redirects, retries) are not shown again
+                if (!request_shown) { request_shown = true; print_request_head(detail); } // later hops (redirects, retries) are not shown again
                 break;
             }
         };
-        if (a.verbose && !malformed) {
-            std::string path = url; // shown as typed when it does not parse; the request then fails below
-            try {
-                httpp::url parsed = httpp::parse_url(url);
-                path = httpp::url_path(parsed);
-                std::string query = httpp::url_query(parsed);
-                if (!query.empty()) path += "?" + query;
-            } catch (const std::exception&) {
-            }
-            if (proxy) std::cerr << "* Uses proxy " << httpp::url_scheme(*proxy) << "://" << httpp::url_host(*proxy) << ":" << proxy->effective_port() << "\n"; // without the login
-            show_request = [&, path] {
-                std::cerr << "> " << effective << " " << path << " HTTP/1.1\n";
-                for (const auto& [name, value] : plan.sent) std::cerr << "> " << name << ": " << value << "\n";
-                std::cerr << ">" << std::endl;
-            };
+        if (a.verbose && !malformed && proxy) {
+            std::cerr << "* Uses proxy " << httpp::url_scheme(*proxy) << "://" << httpp::url_host(*proxy) << ":" << proxy->effective_port() << "\n"; // without the login
         }
 
         // The answer is written as it arrives (ADR-0077): an endless one shows up at once, a big one never sits in

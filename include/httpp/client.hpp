@@ -26,7 +26,8 @@ enum class trace_step {
     connected,       // the TCP connection is open: detail is "address port N"
     reused,          // an idle connection from the pool is used instead of a new one: detail is "host:port"
     tls_established, // the TLS handshake is done: detail is "TLSv1.3, TLS_AES_128_GCM_SHA256" (version, cipher suite)
-    sending,         // the request is about to be written: detail is empty. Comes again if a retry or a redirect sends it anew
+    sending,         // the request is about to be written: detail is its head, the request line and the headers exactly as they go out, ending with the
+                     // empty line (never the body). It can hold credentials (Authorization, Cookie): log it with care. Comes again if a retry or a redirect sends it anew
 };
 
 // Why a request produced no usable HTTP response (see response::error).

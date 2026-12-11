@@ -299,6 +299,12 @@ UTEST(async_https, on_trace_reports_resolve_connect_tls_and_send_in_order) {
     ASSERT_TRUE(steps[2].second.rfind("TLSv1.", 0) == 0); // "TLSv1.3, TLS_AES_..."
     ASSERT_TRUE(steps[2].second.find("TLS_") != std::string::npos);
     ASSERT_TRUE(steps[3].first == trace_step::sending);
+    // the detail is the head as written: a request line, the headers (Host among them), and the empty line that ends them; no body
+    const std::string& head = steps[3].second;
+    ASSERT_TRUE(head.find(" HTTP/1.1\r\n") != std::string::npos);
+    ASSERT_TRUE(head.find("\r\nHost: 127.0.0.1") != std::string::npos);
+    ASSERT_TRUE(head.size() >= 4 && head.compare(head.size() - 4, 4, "\r\n\r\n") == 0);
+    ASSERT_TRUE(head.find("\r\n\r\n") == head.size() - 4);
 }
 
 // A timeout names the step it happened in (the CLI prints it): here the server accepts and never speaks, so the handshake never ends.

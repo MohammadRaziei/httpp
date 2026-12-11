@@ -787,8 +787,15 @@ struct async_http::impl {
             });
         }
 
+        // The head of the request in `out`: the request line and the headers, ending with the empty line, exactly as they are written (the body,
+        // if there is one, follows it in `out` and is not part of this).
+        std::string_view request_head() const {
+            const std::size_t end = out.find("\r\n\r\n");
+            return std::string_view(out).substr(0, end == std::string::npos ? out.size() : end + 4);
+        }
+
         void send() {
-            if (job.on_trace) job.on_trace(trace_step::sending, std::string_view());
+            if (job.on_trace) job.on_trace(trace_step::sending, request_head());
             if (job.source) return send_source();
             conn->write(out, job.timeout_sec, [self = shared_from_this()](io_result r) {
                 if (self->finished) return;

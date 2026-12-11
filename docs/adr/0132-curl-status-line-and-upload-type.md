@@ -23,8 +23,7 @@ defects, not choices:
 ## Rejected alternatives
 
 - **Storing the server's reason phrase in `httpp::response`.** See above: a public type changes for a cosmetic gain.
-- **Showing `Host:` and `Accept:` in `-v`.** They are added inside the library, not by the command; printing them would mean copying the library's rules into the command, and a line that is shown but not what was sent
-  is worse than a missing one.
+- **Showing `Host:` and `Accept:` in `-v` by copying the library's rules into the command.** A line that is shown but not what was sent is worse than a missing one. Done properly in ADR-0133: the library reports the head it wrote.
 - **`Accept-Encoding: identity` (curl sends none) and `%20` for a space in `--data-urlencode` (curl 8.5.0 sends `+`).** Both are valid on the wire and change nothing for a server; not worth a difference in the library.
 
 ## Consequences

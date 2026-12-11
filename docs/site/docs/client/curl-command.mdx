@@ -58,7 +58,7 @@ httpp curl http://127.0.0.1:8000/health -sS -f -m 5 --retry 3
     ["`-i`, `--include`", "Print the status line and the headers before the body."],
     ["`-I`, `--head`", "Send `HEAD` and print only the status line and the headers."],
     ["`-D`, `--dump-header FILE`", "Write the status line and the headers to a file (`-` is standard output)."],
-    ["`-v`, `--verbose`", "Print the request line and the `-H` headers, then the status and the headers of the answer, on standard error."],
+    ["`-v`, `--verbose`", "Print the request as it was written (the request line and every header, `Host` and `Content-Length` included, but not the body), then the status and the headers of the answer, on standard error. The login of `Authorization` and `Proxy-Authorization` is shown as `[redacted]`."],
     ["`-w`, `--write-out FORMAT`", "Print FORMAT after each transfer. Variables: `%{http_code}` (`000` when there was no answer), `%{content_type}`, `%{size_download}`, `%{exitcode}`, `%{errormsg}`, `%{url}`. Also `\\n`, `\\t` and `%%`. `@file` reads the format from a file."],
     ["`-s`, `--silent` and `-S`, `--show-error`", "`-s` hides the error line and the retry warnings; `-S` brings the error line back."],
     ["`-f`, `--fail`", "A status of 400 or more prints nothing and exits with 22. Without it an error status is an answer like any other, and the exit code is 0."],
@@ -108,7 +108,7 @@ The file flags work the same way: `-o`, `-O`, `-J`, `--output-dir`, `--create-di
 - `httpp curl` with no URL prints a hint (`try 'httpp curl --help'`, and `no URL specified` when other options were given) and exits with 2, as curl does.
 - Without `-x`, the proxy comes from the environment as in curl: `http_proxy` for `http://` URLs (lowercase only), `https_proxy` or `HTTPS_PROXY` for `https://`, and `all_proxy` or `ALL_PROXY` for both, minus the hosts in `no_proxy`. `-v` prints `* Uses proxy ...` so you can see it. An unusable proxy exits with 5.
 - A URL without `://` is read as `http://`, as curl does (`httpp curl localhost:8080/x`). A URL with a space or a control character is rejected with exit code 3 and nothing is sent.
-- `-v` shows the headers you gave, not the ones the client adds itself, such as `Host`.
+- `-v` shows the head of the request exactly as it goes out, including the headers the client adds itself (`Host`, `Accept`, `Content-Length`), but not the body.
 - `%{size_download}` is the number of body bytes written. The body is written as it arrives, and the client asks for no content coding, so these are the bytes the server sent.
 - A closed pipe (`httpp curl URL | head -1`) ends the transfer with exit code 23, as in curl.
 - Exit codes follow curl's numbers for the same kinds of trouble, but the client does not tell a failed lookup from a refused connection: both are 7.
