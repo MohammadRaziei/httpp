@@ -7,6 +7,13 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Changed
+
+- **`httpp curl` status line (ADR-0132).** `-i`, `-I`, `-D` and the `<` line of `-v` print `HTTP/1.1 200 OK`, with the standard reason phrase of the code, as curl does; they printed `HTTP/1.1 200`. A code that has
+  no standard phrase is shown without one.
+- **`httpp curl -T` (ADR-0132)** no longer sends `Content-Type: application/x-www-form-urlencoded`: the type comes from the file name, and `-H "Content-Type: ..."` overrules it. A server that parses form bodies
+  used to read an uploaded file as form fields.
+
 ### Added
 
 - **`--env-file FILE` for `httpp server` and `httpp browse` (ADR-0131).** The file is read before the options are, so an option can take its value from it (the password of an encrypted key, for

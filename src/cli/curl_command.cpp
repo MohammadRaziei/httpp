@@ -1,5 +1,6 @@
 // `httpp curl` (ADR-0077, ADR-0124, ADR-0128).
 
+#include "internal/http_reason.hpp"
 #include "command.hpp"
 #include "common.hpp"
 
@@ -57,10 +58,19 @@ std::string trim_ws(const std::string& s) {
     return s.substr(b, s.find_last_not_of(ws) - b + 1);
 }
 
-// The status line and the headers of a response, ended by an empty line, the way they come off the wire. The engine speaks
-// HTTP/1.1 and the response carries neither a version nor a reason phrase, so the line is "HTTP/1.1 <status>".
+// The status line of an answer: "HTTP/1.1 200 OK". The engine speaks HTTP/1.1 and the response carries neither a version nor the
+// reason phrase the server sent, so the phrase is the standard one of the code (the one the httpp server sends, and what curl
+// shows for any usual server); a code without a standard phrase gets none: "HTTP/1.1 299".
+std::string status_line(int status) {
+    std::string out = "HTTP/1.1 " + std::to_string(status);
+    const std::string reason = httpp::detail::known_reason(status);
+    if (!reason.empty()) out += " " + reason;
+    return out;
+}
+
+// The status line and the headers of a response, ended by an empty line, the way they come off the wire.
 std::string head_text(const httpp::response& res) {
-    std::string out = "HTTP/1.1 " + std::to_string(res.status) + "\r\n";
+    std::string out = status_line(res.status) + "\r\n";
     for (const auto& [name, value] : res.headers) out += name + ": " + value + "\r\n";
     out += "\r\n";
     return out;
@@ -363,9 +373,10 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
         for (const auto& [name, value] : plan.cookie_pairs) req.cookie(name, value);
         if (plan.jar) req.cookie_jar(plan.jar);
         if (!plan.upload_path.empty()) {
-            // -T FILE is read while it is sent. curl sends no type of its own for -T; this command always sent the urlencoded
-            // default (the body was passed to data()), and keeps doing so.
-            req.body_file(httpp::path(plan.upload_path)).content_type("application/x-www-form-urlencoded");
+            // -T FILE is read while it is sent. curl sends no Content-Type of its own for -T, and neither does this command: the
+            // library takes the type from the file name, and -H "Content-Type: ..." (in plan.sent, set above) overrules it. It used
+            // to send the urlencoded form type, which made a server read an uploaded file as form fields (ADR-0132).
+            req.body_file(httpp::path(plan.upload_path));
         } else if (!plan.form_parts.empty()) {
             for (const form_item& part : plan.form_parts) {
                 if (part.is_file) req.file(part.name, httpp::path(part.value), part.filename, part.type);
@@ -500,7 +511,7 @@ int curl_transfer(const curl_args& a, curl_plan& plan, const std::string& given_
                 }
             }
             if (a.verbose) {
-                std::cerr << "< HTTP/1.1 " << head.status << "\n";
+                std::cerr << "< " << status_line(head.status) << "\n";
                 for (const auto& [name, value] : head.headers) std::cerr << "< " << name << ": " << value << "\n";
                 std::cerr << "<" << std::endl;
             }

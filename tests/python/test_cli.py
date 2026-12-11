@@ -1032,7 +1032,7 @@ def test_curl_i_prints_status_and_headers_before_the_body(httpp_exe, echo_app):
     assert r.returncode == 0, r.stderr
     out = r.stdout.replace("\r\n", "\n")  # subprocess text mode turns CRLF into LF on Windows only
     head, _, body = out.partition("\n\n")
-    assert head.splitlines()[0] == "HTTP/1.1 200"
+    assert head.splitlines()[0] == "HTTP/1.1 200 OK"
     assert "content-type" in head.lower()
     assert body == "plain body"
 
@@ -1282,6 +1282,16 @@ def test_curl_k_and_cacert_open_an_https_server_with_a_self_signed_certificate(h
     assert missing.returncode == 77 and "certificate" in missing.stderr
 
 
+def test_curl_status_line_has_the_standard_reason_phrase(httpp_exe, echo_app):
+    with running(echo_app) as url:
+        ok = run(httpp_exe, "curl", f"{url}/text", "-i")
+        gone = run(httpp_exe, "curl", f"{url}/missing", "-i")
+        verbose = run(httpp_exe, "curl", f"{url}/text", "-v")
+    assert ok.stdout.splitlines()[0].rstrip("\r") == "HTTP/1.1 200 OK"
+    assert gone.stdout.splitlines()[0].rstrip("\r") == "HTTP/1.1 404 Not Found"
+    assert "< HTTP/1.1 200 OK" in verbose.stderr
+
+
 def test_curl_T_uploads_a_file_with_put(httpp_exe, echo_app, tmp_path):
     payload = tmp_path / "payload.txt"
     payload.write_text("file content")
@@ -1290,8 +1300,11 @@ def test_curl_T_uploads_a_file_with_put(httpp_exe, echo_app, tmp_path):
         named = run(httpp_exe, "curl", f"{url}/up/", "--upload-file", str(payload))  # a trailing slash gets the file name
         stdin = run(httpp_exe, "curl", f"{url}/echo", "-T", "-", input="from stdin")
         missing = run(httpp_exe, "curl", f"{url}/echo", "-T", str(tmp_path / "nope"))
+        typed = run(httpp_exe, "curl", f"{url}/echo", "-T", str(payload), "-H", "Content-Type: application/octet-stream")
         both = run(httpp_exe, "curl", f"{url}/echo", "-T", str(payload), "-d", "a=1")
     assert (json.loads(plain.stdout)["method"], json.loads(plain.stdout)["body"]) == ("PUT", "file content")
+    assert json.loads(plain.stdout)["ct"] != "application/x-www-form-urlencoded"  # a file is not form fields (ADR-0132)
+    assert json.loads(typed.stdout)["ct"] == "application/octet-stream"  # -H still decides the type
     assert named.stdout == "payload.txt:file content"
     assert (json.loads(stdin.stdout)["method"], json.loads(stdin.stdout)["body"]) == ("PUT", "from stdin")
     assert missing.returncode == 26 and "cannot read" in missing.stderr
@@ -1305,8 +1318,8 @@ def test_curl_D_dumps_the_head_to_a_file_or_to_stdout(httpp_exe, echo_app, tmp_p
         to_stdout = run(httpp_exe, "curl", f"{url}/text", "--dump-header", "-")
     assert r.returncode == 0 and r.stdout == "plain body"
     head = dump.read_text().replace("\r\n", "\n")
-    assert head.startswith("HTTP/1.1 200\n") and "content-type" in head.lower()
-    assert to_stdout.stdout.replace("\r\n", "\n").startswith("HTTP/1.1 200\n")
+    assert head.startswith("HTTP/1.1 200 OK\n") and "content-type" in head.lower()
+    assert to_stdout.stdout.replace("\r\n", "\n").startswith("HTTP/1.1 200 OK\n")
     assert to_stdout.stdout.endswith("plain body")
 
 
