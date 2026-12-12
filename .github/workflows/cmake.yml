@@ -94,7 +94,7 @@ jobs:
 
     - name: Run C++ tests
       env:
-        ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+        ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:suppressions=${{ github.workspace }}/.github/sanitizers/asan.supp
         UBSAN_OPTIONS: print_stacktrace=1
         TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
       run: ctest --test-dir build -R test_httpp_cpp --output-on-failure --timeout 1800

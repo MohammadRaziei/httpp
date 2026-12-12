@@ -30,12 +30,16 @@ A review of `.github/workflows` against the README and `checklist.md` found four
   runtime as unverified, and the owner accepted that CI decides (`HANDOFF.md` section 5).
 - **An import-only check for aarch64 through `[[tool.cibuildwheel.overrides]]`.** It would match what the old comment intended, but the runner is native, so there is no cost reason to test less than on x86_64.
 - **`continue-on-error` on the sanitizer legs.** A job that cannot fail is not a check. The release workflow does not wait for `cmake.yml` (only the docs job does), so a red sanitizer leg does not block publishing wheels.
+- **`detect_odr_violation=0`.** The first ASan run aborted at start-up on an ODR report for `__tag` of libstdc++'s `std::make_shared` (`bits/shared_ptr_base.h`, in `libhttpp.so` and `libhttpp_utils.so`, both at the
+  same address, so one merged object registered twice). It is a false positive of ASan with shared libraries, and the run never reached a test. The option would switch off every ODR check; the suppression file
+  `.github/sanitizers/asan.supp` (`odr_violation:__tag`) names only this global. If another libstdc++ internal shows up the same way, it gets its own line with a comment, not a switch.
 - **ASan on the Python extension in the same change.** It needs the sanitizer runtime preloaded into the interpreter (`LD_PRELOAD` of `libasan`, `ASAN_OPTIONS=detect_leaks=0` because CPython allocates at exit)
   and a build of the extension with the flags; a separate step, still open.
 
 ## Consequences
 
 - **Nothing here was run.** The workflows parse as YAML, that is all that was checked. The first push shows what the Windows, Arm and sanitizer legs find; red legs are expected and are the point.
+- The first ASan run failed before any test ran (the `__tag` report above); with the suppression the suite runs, which has not been seen yet.
 - Likely first findings, from `checklist.md` and `HANDOFF.md`: the `cp314t-win32` failures that `pyproject.toml` marks TEMPORARY (`--maxfail=3`, `-rf`; kept as they are until understood), the Windows branches of
   `path.cpp` and `file_browser.cpp`, the `async_socks5` test (it hung in the author's sandbox), a macOS failure whose test name was never seen.
 - A failing wheel test now blocks `release-wheels` again, as it did before e86df53, which is the intent of `checklist.md` ("the wheel jobs ... must be green first").

@@ -1,0 +1,9 @@
+# Used by the sanitizers job of cmake.yml (ASAN_OPTIONS=suppressions=...).
+#
+# libstdc++ (GCC 13 and later) keeps the tag of std::make_shared in a function-local static, `__tag` in
+# <bits/shared_ptr_base.h> (_Sp_make_shared_tag::_S_ti, default visibility). Every shared library that
+# instantiates make_shared gets the definition; the dynamic linker merges them into one object. ASan registers the
+# global once per module, at load time, and reports the second registration as an ODR violation, although both
+# reports carry the same address. Nothing in httpp is wrong; the match is by the global's name, so ODR checks on
+# every other global stay on.
+odr_violation:__tag
