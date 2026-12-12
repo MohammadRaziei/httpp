@@ -100,6 +100,7 @@ Design: `docs/adr/0041-command-line.md`. `httpp server|browse|download|curl` nat
 - [x] 0.10.0 committed, tagged and released by the owner (tag v0.10.0)
 - [x] 0.10.1 committed, tagged and released by the owner (tag v0.10.1)
 - [x] 0.11.0 committed, tagged and released by the owner (tag v0.11.0)
+- [ ] 0.11.1 committed, tagged and released by the owner (changelog and `include/httpp.h` are ready; the wheel jobs, the C++ tests and `tests/python` must be green first)
 
 ## 5. Binding policy (ADR-0016), unchanged
 Python binds only what `include/` exports; a public C++ function is bound only when necessary; `tests/python/test_cpp_python_parity.py` forces every public C++ name to be bound or listed in `NOT_EXPOSED` with a reason. Not exposed on purpose: `route_io`, `route_shared`, `route_ws`, `find_swagger_ui_asset`. The new `mount_file_browser` is bound (as `Server.mount_file_browser`).
