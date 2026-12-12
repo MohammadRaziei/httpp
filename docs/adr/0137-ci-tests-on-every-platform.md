@@ -42,6 +42,8 @@ A review of `.github/workflows` against the README and `checklist.md` found four
 
 - **Nothing here was run.** The workflows parse as YAML, that is all that was checked. The first push shows what the Windows, Arm and sanitizer legs find; red legs are expected and are the point.
 - The first ASan run failed before any test ran (the `__tag` report above); with the suppression the suite runs, which has not been seen yet.
+- First finding of the sanitizer run: `async_server.a_file_body_waits_for_a_client_that_reads_slowly_and_then_arrives_whole` failed on its 30 s read limit. The cause is in the test, not the server: its
+  predicate copied the whole received body after every 8 KiB read (`body_of(b).size()`), a quadratic cost that a sanitizer makes visible (5 MiB took 6 s, 16 MiB took about a minute). It counts the bytes in place now (`body_size`).
 - Likely first findings, from `checklist.md` and `HANDOFF.md`: the `cp314t-win32` failures that `pyproject.toml` marks TEMPORARY (`--maxfail=3`, `-rf`; kept as they are until understood), the Windows branches of
   `path.cpp` and `file_browser.cpp`, the `async_socks5` test (it hung in the author's sandbox), a macOS failure whose test name was never seen.
 - A failing wheel test now blocks `release-wheels` again, as it did before e86df53, which is the intent of `checklist.md` ("the wheel jobs ... must be green first").

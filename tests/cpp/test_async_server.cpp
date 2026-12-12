@@ -704,6 +704,13 @@ std::string body_of(const std::string& buf) {
     return p == std::string::npos ? std::string() : buf.substr(p + 4);
 }
 
+// How many body bytes are in `buf`, without copying them. A predicate given to read_until() runs after every read; copying the body there
+// (body_of) makes a download of n bytes cost n^2 / 8 KiB of copying, which a sanitizer turns into a minute for 16 MiB.
+std::size_t body_size(const std::string& buf) {
+    const std::size_t p = buf.find("\r\n\r\n");
+    return p == std::string::npos ? 0 : buf.size() - (p + 4);
+}
+
 } // namespace
 
 UTEST(async_server, a_file_body_arrives_whole_and_where_sendfile_exists_is_not_read_by_the_process) {
@@ -714,7 +721,7 @@ UTEST(async_server, a_file_body_arrives_whole_and_where_sendfile_exists_is_not_r
     fixture f([&](const http_request&) { return file_answer(file, 0, size, calls); });
     raw_client c(f.port);
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
-    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 20000));
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_size(b) >= static_cast<std::size_t>(size); }, 20000));
     ASSERT_TRUE(c.buf.find("Content-Length: " + std::to_string(size) + "\r\n") != std::string::npos);
     ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
@@ -732,7 +739,7 @@ UTEST(async_server, a_range_of_a_file_starts_at_its_offset) {
     fixture f([&](const http_request&) { return file_answer(file, offset, length, calls); });
     raw_client c(f.port);
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
-    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(length); }, 20000));
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_size(b) >= static_cast<std::size_t>(length); }, 20000));
     ASSERT_TRUE(body_of(c.buf) == file_bytes(offset, length));
 }
 
@@ -746,7 +753,7 @@ UTEST(async_server, a_file_body_waits_for_a_client_that_reads_slowly_and_then_ar
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
     ASSERT_TRUE(c.has("\r\n\r\n"));
     std::this_thread::sleep_for(400ms); // the client reads nothing: the socket is full and the engine waits for it
-    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 30000));
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_size(b) >= static_cast<std::size_t>(size); }, 30000));
     ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
 }
 
@@ -760,7 +767,7 @@ UTEST(async_server, two_file_answers_on_one_connection_both_arrive) {
     for (int round = 0; round < 2; ++round) {
         c.buf.clear();
         c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
-        ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 10000));
+        ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_size(b) >= static_cast<std::size_t>(size); }, 10000));
         ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
     }
 }
@@ -777,7 +784,7 @@ UTEST(async_server, a_head_request_for_a_file_gets_the_length_and_no_body) {
     ASSERT_TRUE(c.buf.find("Content-Length: " + std::to_string(size) + "\r\n") != std::string::npos);
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n"); // the connection is still in step: the next answer starts right after the head
     c.buf.clear();
-    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_of(b).size() >= static_cast<std::size_t>(size); }, 10000));
+    ASSERT_TRUE(c.read_until([&](const std::string& b) { return body_size(b) >= static_cast<std::size_t>(size); }, 10000));
     ASSERT_TRUE(c.buf.rfind("HTTP/1.1 200 OK\r\n", 0) == 0);
     ASSERT_TRUE(body_of(c.buf) == file_bytes(0, size));
 }
@@ -790,7 +797,7 @@ UTEST(async_server, a_file_shorter_than_announced_drops_the_connection) {
     raw_client c(f.port);
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
     ASSERT_TRUE(c.wait_eof(5000));
-    ASSERT_TRUE(body_of(c.buf).size() < 5000); // never ended as if it were whole
+    ASSERT_TRUE(body_size(c.buf) < 5000); // never ended as if it were whole
 }
 
 UTEST(async_server, a_client_that_leaves_while_a_file_is_sent_releases_the_file) {
