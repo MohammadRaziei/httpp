@@ -756,6 +756,9 @@ build/tests/cpp/test_httpp_cpp
 pip install .                                                       # the Python package
 ```
 
+`httpp_utils` and `httpp_core` are shared libraries. `-DHTTPP_BUILD_SHARED_LIBS=OFF -DHTTPP_BUILD_PYTHON=OFF` builds them as static archives for a
+program that links httpp into its own executable (it is refused together with the Python bindings; ADR-0138).
+
 ## Status
 
 httpp is **alpha**: the API can still change between minor versions. Current limitations:

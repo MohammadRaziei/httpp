@@ -91,6 +91,7 @@ Design: `docs/adr/0041-command-line.md`. `httpp server|browse|download|curl` nat
 ## 4. Quality and release
 - [ ] Windows and macOS runtime: nothing of the server, the tunnel, the descriptor handover (ADR-0034) or the file browser has run there
 - [x] CI runs the C++ and Python suites on Linux x86_64, Linux Arm, macOS and Windows; every wheel runs pytest; the C++ suite runs under ASan+UBSan and TSan in CI (ADR-0137, written, not run yet: read the first results)
+- [x] `HTTPP_BUILD_SHARED_LIBS` (ADR-0138): static `httpp_utils`/`httpp_core` for a one-module process, a static ASan leg in CI (written, not configured or built yet)
 - [ ] ASan and TSan on the Python extension (CI covers the C++ suite only; needs the runtime preloaded into the interpreter)
 - [x] The 18 KB exit leak of `async_http` exchanges (a reference cycle, fixed, ADR-0047); still open: the `worker_pool*` read in ADR-0035
 - [ ] Python 3.15t locally (CI only so far)

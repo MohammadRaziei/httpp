@@ -6,7 +6,11 @@ add_custom_target(httpp_test
 )
 
 add_subdirectory(${HTTPP_TEST_SOURCE_DIR}/cpp)
-add_subdirectory(${HTTPP_TEST_SOURCE_DIR}/utils)  # httpp_utils on its own (ADR-0086)
+# httpp_utils on its own (ADR-0086). These tests are about the shared library itself (its NEEDED entries, one registry across a shared
+# probe library), so they have nothing to check on a static build (HTTPP_BUILD_SHARED_LIBS=OFF, ADR-0138).
+if(HTTPP_BUILD_SHARED_LIBS)
+    add_subdirectory(${HTTPP_TEST_SOURCE_DIR}/utils)
+endif()
 
 # embed_files(... COMPRESS), compressed and not (see cmake/EmbedFile.cmake). Needs no Python.
 foreach(mode ON OFF)

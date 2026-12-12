@@ -7,6 +7,11 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- **`HTTPP_BUILD_SHARED_LIBS` (CMake, default ON; ADR-0138).** OFF builds `httpp_utils` and `httpp_core` as static archives, for a program that links httpp into its own executable. It is refused together with the Python
+  bindings. The wheels and the SDK are unchanged.
+
 ### Changed
 
 - **CI runs the tests on every platform it builds on, and under sanitizers (ADR-0137).** The C++ and Python suites now run on Windows and on Linux Arm too (Windows only built before), every wheel runs

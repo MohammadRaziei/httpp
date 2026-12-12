@@ -24,8 +24,13 @@
 // in the DLL avoids this entirely: purely inline types (simple data structs
 // like httpp::response, httpp::server_request, httpp::download_result) need no
 // HTTPP_API at all, since nothing about them is compiled into the DLL.
+//
+// HTTPP_STATIC (HTTPP_BUILD_SHARED_LIBS=OFF, ADR-0138): the libraries are static archives, so there is no DLL to export from or import
+// into; on Windows both export macros expand to nothing. Elsewhere the default-visibility attribute is harmless in an archive.
 #if defined(_WIN32)
-#  if defined(HTTPP_BUILDING_DLL)
+#  if defined(HTTPP_STATIC)
+#    define HTTPP_API
+#  elif defined(HTTPP_BUILDING_DLL)
 #    define HTTPP_API __declspec(dllexport)
 #  else
 #    define HTTPP_API __declspec(dllimport)
@@ -54,7 +59,9 @@
 // HTTPP_API is dllexport only while httpp_core's are (HTTPP_BUILDING_DLL). Headers of httpp_utils (logging.hpp, path.hpp, progress.hpp)
 // use HTTPP_UTILS_API; everything else keeps HTTPP_API.
 #if defined(_WIN32)
-#  if defined(HTTPP_BUILDING_UTILS_DLL)
+#  if defined(HTTPP_STATIC)
+#    define HTTPP_UTILS_API
+#  elif defined(HTTPP_BUILDING_UTILS_DLL)
 #    define HTTPP_UTILS_API __declspec(dllexport)
 #  else
 #    define HTTPP_UTILS_API __declspec(dllimport)

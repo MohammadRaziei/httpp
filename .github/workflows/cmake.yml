@@ -56,8 +56,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+        # Shared libraries (the shape that ships). libstdc++'s make_shared tag is registered once per module: suppressed by name.
         - name: asan-ubsan
           flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          suppress: true
+        # Static archives (ADR-0138): one module, nothing to suppress, so this leg runs with no suppression file.
+        - name: asan-ubsan-static
+          flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          cmake_args: "-DHTTPP_BUILD_SHARED_LIBS=OFF"
         - name: tsan
           flags: "-fsanitize=thread"
 
@@ -83,6 +89,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=RelWithDebInfo \
           -DHTTPP_BUILD_PYTHON=OFF \
           -DHTTPP_BUILD_TESTS=ON \
+          ${{ matrix.cmake_args }} \
           -DCMAKE_C_FLAGS="$SAN" \
           -DCMAKE_CXX_FLAGS="$SAN" \
           -DCMAKE_SHARED_LINKER_FLAGS="$SAN" \
@@ -94,7 +101,7 @@ jobs:
 
     - name: Run C++ tests
       env:
-        ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:suppressions=${{ github.workspace }}/.github/sanitizers/asan.supp
+        ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1${{ matrix.suppress && format(':suppressions={0}/.github/sanitizers/asan.supp', github.workspace) || '' }}
         UBSAN_OPTIONS: print_stacktrace=1
         TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
       run: ctest --test-dir build -R test_httpp_cpp --output-on-failure --timeout 1800

@@ -33,6 +33,8 @@ A review of `.github/workflows` against the README and `checklist.md` found four
 - **`detect_odr_violation=0`.** The first ASan run aborted at start-up on an ODR report for `__tag` of libstdc++'s `std::make_shared` (`bits/shared_ptr_base.h`, in `libhttpp.so` and `libhttpp_utils.so`, both at the
   same address, so one merged object registered twice). It is a false positive of ASan with shared libraries, and the run never reached a test. The option would switch off every ODR check; the suppression file
   `.github/sanitizers/asan.supp` (`odr_violation:__tag`) names only this global. If another libstdc++ internal shows up the same way, it gets its own line with a comment, not a switch.
+- **Only the suppression, with no static configuration next to it.** The shape that ships has two shared libraries, so the suppression stays for that leg; ADR-0138 adds the option `HTTPP_BUILD_SHARED_LIBS=OFF` and a
+  second ASan leg that needs no suppression at all.
 - **ASan on the Python extension in the same change.** It needs the sanitizer runtime preloaded into the interpreter (`LD_PRELOAD` of `libasan`, `ASAN_OPTIONS=detect_leaks=0` because CPython allocates at exit)
   and a build of the extension with the flags; a separate step, still open.
 

@@ -22,6 +22,19 @@ include(Optimize)
 # Project options
 option(HTTPP_BUILD_TESTS "Build tests" ${PROJECT_IS_TOP_LEVEL})
 option(HTTPP_BUILD_PYTHON "Build Python bindings" ${PROJECT_IS_TOP_LEVEL})
+# httpp_utils and httpp_core are shared libraries. OFF builds them as static archives, for a program that is the only module of its process
+# (the sanitizer jobs of CI, an application that links httpp into its own executable). It is refused with the Python bindings: each extension
+# module would carry its own copy, and the logger registry must exist once per process (ADR-0086, ADR-0138).
+option(HTTPP_BUILD_SHARED_LIBS "Build httpp_utils and httpp_core as shared libraries (OFF: static archives, ADR-0138)" ON)
+if(NOT HTTPP_BUILD_SHARED_LIBS AND (HTTPP_BUILD_PYTHON OR DEFINED SKBUILD))
+    message(FATAL_ERROR "HTTPP_BUILD_SHARED_LIBS=OFF cannot be combined with the Python bindings: every extension module would get its own copy "
+                        "of the logger registry. Pass -DHTTPP_BUILD_PYTHON=OFF as well (see ADR-0138).")
+endif()
+if(HTTPP_BUILD_SHARED_LIBS)
+    set(HTTPP_LIBRARY_TYPE SHARED)
+else()
+    set(HTTPP_LIBRARY_TYPE STATIC)
+endif()
 
 set(HTTPP_SOURCE_DIR ${PROJECT_SOURCE_DIR})
 
@@ -146,10 +159,11 @@ target_compile_options(httpp_llhttp PRIVATE
 # logging (httpp/logging.hpp, with sformat), path (httpp/path.hpp), progress (httpp/progress.hpp) and the small helpers of httpp/utils.hpp (sha256, env). Rule of membership: a source goes
 # here only if it needs nothing but the standard library, the operating system and header-only code: no httpp_core, TLS, asio, urlparser
 # or curl. A program that only wants to log links this and ships a few hundred KB, not the HTTP stack.
-# SHARED on purpose, never static: the logger registry (get_logger("libspeech.dsp")) must exist once per process. With two copies, a
-# logger made by a library and the handler the Python bridge installs would sit in different registries and records would be lost.
+# SHARED by default (HTTPP_BUILD_SHARED_LIBS), and never static where more than one module of a process uses it: the logger registry
+# (get_logger("libspeech.dsp")) must exist once per process. With two copies, a logger made by a library and the handler the Python
+# bridge installs would sit in different registries and records would be lost. Static is for a process with one module (ADR-0138).
 file(GLOB HTTPP_UTILS_SOURCES ${PROJECT_SOURCE_DIR}/src/utils/*.cpp)
-add_library(httpp_utils SHARED ${HTTPP_UTILS_SOURCES})
+add_library(httpp_utils ${HTTPP_LIBRARY_TYPE} ${HTTPP_UTILS_SOURCES})
 add_library(httpp::utils ALIAS httpp_utils)
 # HTTPP_UTILS_API is dllexport only while this library's own sources are compiled (see include/httpp/export.hpp).
 target_compile_definitions(httpp_utils PRIVATE HTTPP_BUILDING_UTILS_DLL)
@@ -188,7 +202,7 @@ target_compile_options(httpp_utils PRIVATE
 )
 apply_optimization_flags(httpp_utils)
 
-add_library(httpp_core SHARED ${HTTPP_CORE_SOURCES})
+add_library(httpp_core ${HTTPP_LIBRARY_TYPE} ${HTTPP_CORE_SOURCES})
 add_library(httpp::core ALIAS httpp_core)
 
 # Windows/MSVC dllexport-vs-dllimport: HTTPP_API (include/httpp/export.hpp)
@@ -199,6 +213,11 @@ add_library(httpp::core ALIAS httpp_core)
 # consuming the already-built DLL (they need dllimport instead), hence
 # PRIVATE, not PUBLIC/INTERFACE.
 target_compile_definitions(httpp_core PRIVATE HTTPP_BUILDING_DLL)
+# Static archives: no dllexport/dllimport anywhere (include/httpp/export.hpp). PUBLIC, so whoever links the archive compiles the same way.
+if(NOT HTTPP_BUILD_SHARED_LIBS)
+    target_compile_definitions(httpp_utils PUBLIC HTTPP_STATIC)
+    target_compile_definitions(httpp_core PUBLIC HTTPP_STATIC)
+endif()
 
 set_target_properties(httpp_core PROPERTIES
     OUTPUT_NAME httpp          # libhttpp.so, libhttpp.dylib, httpp.dll (the target keeps the name httpp_core)
