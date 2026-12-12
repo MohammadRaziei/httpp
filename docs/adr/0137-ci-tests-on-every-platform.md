@@ -1,0 +1,47 @@
+# ADR-0137: CI runs the tests on every platform it builds on, and the C++ suite under sanitizers
+
+Status: written, not verified (the first run is CI; see Consequences)
+
+## Context
+
+A review of `.github/workflows` against the README and `checklist.md` found four gaps between what the project says and what CI runs:
+
+- `cmake.yml` built on Linux, macOS and Windows but ran `ctest` only where `runner.os != 'Windows'` (since the first version of the workflow). On Windows the C++ suite
+  and the Python suite (registered in CTest as `test_httpp_python`) were compiled against and never run. README said "built and tested in CI".
+- `wheels.yml` set `CIBW_TEST_COMMAND` to `import httpp` in commit e86df53 (2026-12-03). An environment variable wins over `pyproject.toml`, so the `test-command` of
+  `[tool.cibuildwheel]` (the whole `tests/` directory under pytest) stopped running on **every** runner, not only on the new aarch64 one the comment spoke about.
+  From that commit on a wheel only had to import.
+- The native Arm runner built wheels but ran no C++ test.
+- AddressSanitizer and ThreadSanitizer, which `HANDOFF.md` lists as required for lifetime and concurrency changes, ran only by hand in the author's sandbox.
+
+## Decision
+
+- **`cmake.yml`: one test step for all runners.** The `if: runner.os != 'Windows'` is removed; `ctest` gets `-C Release` (needed by multi-config generators, ignored by the others).
+  `ubuntu-24.04-arm` joins the matrix, so the C++ suite and the Python suite run on Linux x86_64, Linux aarch64, macOS and Windows.
+- **`cmake.yml`: a `sanitizers` job** (Linux, two legs, `fail-fast: false`): AddressSanitizer with UndefinedBehaviorSanitizer (`-fno-sanitize-recover=undefined`, so a finding fails the run), and
+  ThreadSanitizer. `HTTPP_BUILD_PYTHON=OFF`, target `test_httpp_cpp` only. A sanitizer report fails the job (ASan and UBSan abort; TSan exits with its report code); nothing is suppressed.
+- **`wheels.yml`: no `CIBW_TEST_COMMAND`.** Both cibuildwheel steps (4.x and the 3.x one for cp313t) fall back to the `pyproject.toml` command, so every wheel on every runner, the aarch64 ones
+  included (a native runner, no emulation), runs the Python suite against the installed wheel in a clean environment. The comment in the workflow says why the variable must stay unset.
+- README's platform paragraph is changed to say exactly this; `checklist.md` records what is done and what is still open.
+
+## Rejected alternatives
+
+- **Keep the Windows exclusion until the suite is known to pass there.** That keeps the CI green by not looking. A red Windows job is information; the checklist already lists the Windows
+  runtime as unverified, and the owner accepted that CI decides (`HANDOFF.md` section 5).
+- **An import-only check for aarch64 through `[[tool.cibuildwheel.overrides]]`.** It would match what the old comment intended, but the runner is native, so there is no cost reason to test less than on x86_64.
+- **`continue-on-error` on the sanitizer legs.** A job that cannot fail is not a check. The release workflow does not wait for `cmake.yml` (only the docs job does), so a red sanitizer leg does not block publishing wheels.
+- **ASan on the Python extension in the same change.** It needs the sanitizer runtime preloaded into the interpreter (`LD_PRELOAD` of `libasan`, `ASAN_OPTIONS=detect_leaks=0` because CPython allocates at exit)
+  and a build of the extension with the flags; a separate step, still open.
+
+## Consequences
+
+- **Nothing here was run.** The workflows parse as YAML, that is all that was checked. The first push shows what the Windows, Arm and sanitizer legs find; red legs are expected and are the point.
+- Likely first findings, from `checklist.md` and `HANDOFF.md`: the `cp314t-win32` failures that `pyproject.toml` marks TEMPORARY (`--maxfail=3`, `-rf`; kept as they are until understood), the Windows branches of
+  `path.cpp` and `file_browser.cpp`, the `async_socks5` test (it hung in the author's sandbox), a macOS failure whose test name was never seen.
+- A failing wheel test now blocks `release-wheels` again, as it did before e86df53, which is the intent of `checklist.md` ("the wheel jobs ... must be green first").
+- Wheel jobs get longer (the suite runs once per wheel: Python versions times platforms). The job already has `timeout-minutes: 90` and pytest-timeout per test.
+- Still open: ASan/TSan on the Python extension; the `performance` of CI is not measured.
+
+## Related
+
+ADR-0028 (autobahn is informational), ADR-0112 (MEMTRACE on the 32-bit Windows wheels), ADR-0126 (`py` only in the Python install).

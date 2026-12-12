@@ -10,7 +10,8 @@ jobs:
   build-and-test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # ubuntu-24.04-arm is a native Arm runner (no emulation).
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
 
     runs-on: ${{ matrix.os }}
 
@@ -42,9 +43,61 @@ jobs:
     - name: Build
       run: cmake --build build -j4 --config Release
 
-    - name: Run tests (Linux/macOS)
-      if: runner.os != 'Windows'
-      run: ctest --test-dir build --output-on-failure --extra-verbose --timeout 900
+    # -C Release is needed by the multi-config generators (Visual Studio) and ignored by the others.
+    - name: Run tests
+      run: ctest --test-dir build -C Release --output-on-failure --extra-verbose --timeout 900
+
+  # The C++ suite under AddressSanitizer + UndefinedBehaviorSanitizer and under ThreadSanitizer (ADR-0137). The Python extension
+  # is not covered: a sanitized extension needs the runtime preloaded into the interpreter.
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: asan-ubsan
+          flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+        - name: tsan
+          flags: "-fsanitize=thread"
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+        cache: "pip"
+
+    - name: Install python deps
+      run: pip install -r requirements-dev.txt
+
+    - name: Configure
+      run: |
+        SAN="${{ matrix.flags }} -fno-omit-frame-pointer -g -O1"
+        cmake -S . -B build \
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          -DHTTPP_BUILD_PYTHON=OFF \
+          -DHTTPP_BUILD_TESTS=ON \
+          -DCMAKE_C_FLAGS="$SAN" \
+          -DCMAKE_CXX_FLAGS="$SAN" \
+          -DCMAKE_SHARED_LINKER_FLAGS="$SAN" \
+          -DCMAKE_EXE_LINKER_FLAGS="$SAN"
+
+    # The default target builds the Python part too; only the C++ test program is needed here.
+    - name: Build
+      run: cmake --build build --target test_httpp_cpp -j"$(nproc)"
+
+    - name: Run C++ tests
+      env:
+        ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+        UBSAN_OPTIONS: print_stacktrace=1
+        TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
+      run: ctest --test-dir build -R test_httpp_cpp --output-on-failure --timeout 1800
 
   build-coverage:
     runs-on: ubuntu-latest

@@ -766,10 +766,11 @@ httpp is **alpha**: the API can still change between minor versions. Current lim
   fit your blocking calls), and real parallelism needs `--workers` or a free-threaded Python (below).
 - HTTP/1.1 only (the server speaks TLS, see the TLS section); a cancelled `await` stops waiting but the request itself
   keeps running until it finishes.
-- Platforms: Linux, macOS and Windows are built and tested in CI (the C++ tests and the wheels, on every push to master); the
-  author works on Linux, so a problem that shows only on the other two is likely to be found there first.
+- Platforms: Linux (x86_64 and aarch64), macOS and Windows are built in CI, and the C++ tests and the Python tests run on each of them
+  (on every push to master); the C++ tests also run under AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer on Linux (the Python
+  extension does not). The author works on Linux, so a problem that shows only on the other platforms is likely to be found there first.
 - Wheels: Linux x86_64 and aarch64 (manylinux_2_28 and musllinux_1_2 each), macOS universal2, and Windows x86 and x64, all for CPython.
-  The aarch64 wheels are built on native Arm runners and only smoke-tested (`import httpp`); the C++ tests do not run on Arm.
+  The aarch64 wheels are built on native Arm runners, and every wheel runs the Python test suite once against the installed package.
   PyPy is not supported: the extension is built against CPython's stable ABI (and, for free-threaded builds, its version-specific ABI).
   On any other platform pip builds from the source distribution, which needs CMake and Cython.
 - cpp-httplib is no longer used: the server, the client (blocking and async) and downloads all run on our own

@@ -3,7 +3,7 @@
 > Marks: `[x]` done and verified, `[ ]` not done, `[~]` partly done. Measurement conditions are next to every number.
 > The sandbox that produced most measurements has 2 cores and shares them with the load generator; multi-core numbers come from the owner's machine only (see `HANDOFF.md` section 4).
 > Accepted decisions are in [docs/adr](docs/adr/README.md). Items marked **(proposed)** are suggestions that the owner has not agreed to yet.
-> Last update: 2026-11-05.
+> Last update: 2026-11-05 (CI items of section 4: 2026-12-12).
 
 ---
 
@@ -90,7 +90,8 @@ Design: `docs/adr/0041-command-line.md`. `httpp server|browse|download|curl` nat
 
 ## 4. Quality and release
 - [ ] Windows and macOS runtime: nothing of the server, the tunnel, the descriptor handover (ADR-0034) or the file browser has run there
-- [ ] ASan and TSan on the Python extension (only the C++ suite was run)
+- [x] CI runs the C++ and Python suites on Linux x86_64, Linux Arm, macOS and Windows; every wheel runs pytest; the C++ suite runs under ASan+UBSan and TSan in CI (ADR-0137, written, not run yet: read the first results)
+- [ ] ASan and TSan on the Python extension (CI covers the C++ suite only; needs the runtime preloaded into the interpreter)
 - [x] The 18 KB exit leak of `async_http` exchanges (a reference cycle, fixed, ADR-0047); still open: the `worker_pool*` read in ADR-0035
 - [ ] Python 3.15t locally (CI only so far)
 - [ ] README gaps: when to use `def` against `async def`, `HTTPException`, response classes, `httpp.status`, 405; the GZip section

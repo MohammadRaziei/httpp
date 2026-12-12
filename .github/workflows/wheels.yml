@@ -78,8 +78,9 @@ jobs:
         # "cpython-freethreading" enable group no longer exists), and 3.15 is built
         # without any prerelease flag.
         CIBW_BUILD: "cp39-* cp314t-* cp315t-*"
-        # Every wheel is imported once in a clean environment. The aarch64 ones have no other test.
-        CIBW_TEST_COMMAND: python -c "import httpp; print(httpp.__version__)"
+        # No CIBW_TEST_COMMAND here on purpose: an environment variable wins over pyproject.toml, so setting one would replace the
+        # suite of [tool.cibuildwheel] test-command with an import check. Every wheel, on every runner (the Arm one included),
+        # runs the Python suite against the installed wheel in a clean environment (ADR-0137).
         # rpds-py (needed by jsonschema at build time) has no free-threaded wheel in its newest release; prefer an older
         # binary over compiling the newest sdist with Rust.
         CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
@@ -93,7 +94,6 @@ jobs:
         MACOSX_DEPLOYMENT_TARGET: "10.13"
         CIBW_ARCHS_MACOS: universal2
         CIBW_BUILD: "cp313t-*"
-        CIBW_TEST_COMMAND: python -c "import httpp; print(httpp.__version__)"
         CIBW_ENABLE: cpython-freethreading
         CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
         CIBW_SKIP: pp*
