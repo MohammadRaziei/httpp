@@ -222,6 +222,11 @@ public:
     HTTPP_API void route(const std::string& method, const std::string& path, handler h);
     // Shorthands for route("<METHOD>", ...). `del` because `delete` is a keyword.
     HTTPP_API void get(const std::string& path, handler h);
+    // A GET route whose answer never changes (ADR-0135): a health check, a version, a robots.txt. The status, the Content-Type and the body are kept in
+    // the route, and a request is answered from them: no handler of yours runs, which in the Python package means no GIL and no Python call. The body is
+    // shared between copies of the route, not copied for each. `path` is as in route() ({name} segments work but are not used). Throws
+    // std::invalid_argument for a status outside 100..599 or a content type with a control character.
+    HTTPP_API void get_const(const std::string& path, std::string body, std::string content_type = "text/plain; charset=utf-8", int status = 200);
     HTTPP_API void post(const std::string& path, handler h);
     HTTPP_API void put(const std::string& path, handler h);
     HTTPP_API void patch(const std::string& path, handler h);

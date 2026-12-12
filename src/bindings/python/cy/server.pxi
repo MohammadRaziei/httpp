@@ -56,6 +56,16 @@ cdef class Server:
         finally:
             del b
 
+    def _add_bearer_auth(self, tokens, realm, path_prefix):
+        """Install the C++ Bearer authentication middleware; use Server.add_middleware(BearerAuthMiddleware, ...)."""
+        cdef cpp_bearer_auth* b = new cpp_bearer_auth((<str>realm).encode("utf-8"))
+        try:
+            b.tokens([x.encode("utf-8") for x in tokens])
+            b.path_prefix((<str>path_prefix).encode("utf-8"))
+            b.install(self._srv[0])
+        finally:
+            del b
+
     def _add_rate_limit(self, double requests_per_second, size_t burst, size_t max_clients):
         """Install the C++ rate-limit middleware; use Server.add_middleware(RateLimitMiddleware, ...)."""
         cdef cpp_rate_limit r
@@ -115,6 +125,10 @@ cdef class Server:
         if not callable(dispatch):
             raise TypeError("dispatch must be callable")
         self._add_raw_loop_route(method, path, lambda raw, done: dispatch(*raw._args(), done))
+
+    def _add_const_route(self, str path, bytes body, str content_type, int status):
+        """A GET route with a fixed answer, kept in C++: no Python call and no GIL per request. Use Server.get_const."""
+        self._srv.get_const(path.encode("utf-8"), body, content_type.encode("utf-8"), status)
 
     def _add_raw_route(self, str method, str path, fn):
         """What httpp.Server uses for `def` routes: `fn(raw)` -> (status, body, headers), where `raw` is a

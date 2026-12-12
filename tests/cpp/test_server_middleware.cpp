@@ -416,6 +416,104 @@ UTEST(httpp_basic_auth, bad_settings_are_refused_and_change_nothing) {
     ASSERT_TRUE(rejects([&] { a.install(s); })); // no users
 }
 
+// ---------------------------------------------------------------- bearer_auth
+
+namespace {
+void token_site(httpp::server& s) {
+    ok_route(s);
+    s.get("/admin/panel", [](const httpp::server_request&, httpp::response& res) { res.body = "panel"; });
+    s.get("/administrator", [](const httpp::server_request&, httpp::response& res) { res.body = "open"; });
+    httpp::bearer_auth("Tools").tokens({"abc123", "x.y-z_~+/==", "second-token"}).path_prefix("/admin/").install(s);
+}
+std::string bearer(const std::string& token) { return "Bearer " + token; }
+} // namespace
+
+UTEST(httpp_bearer_auth, a_protected_path_needs_a_known_token) {
+    local_server srv(token_site);
+    httpp::client c(srv.url());
+    auto none = c.get("/admin/panel");
+    ASSERT_EQ(401, none.status);
+    ASSERT_STREQ("Bearer realm=\"Tools\"", none.header("WWW-Authenticate").c_str()); // nothing was sent: no error attribute
+    auto wrong = c.get("/admin/panel", {{"Authorization", bearer("nope")}});
+    ASSERT_EQ(401, wrong.status);
+    ASSERT_STREQ("Bearer realm=\"Tools\", error=\"invalid_token\"", wrong.header("WWW-Authenticate").c_str());
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", bearer("abc12")}}).status);    // a prefix of a token
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", bearer("abc1234")}}).status);  // a token and more
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", "abc123"}}).status);           // no scheme
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", "Bearer"}}).status);
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", "Bearer "}}).status);
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", "Basic YWJjMTIz"}}).status);   // another scheme
+    ASSERT_EQ(401, c.get("/admin/panel", {{"Authorization", "Bearer abc 123"}}).status);   // a blank inside
+    auto ok = c.get("/admin/panel", {{"Authorization", bearer("abc123")}});
+    ASSERT_EQ(200, ok.status);
+    ASSERT_STREQ("panel", ok.body.c_str());
+    ASSERT_EQ(200, c.get("/admin/panel", {{"Authorization", bearer("second-token")}}).status);   // any of the tokens
+    ASSERT_EQ(200, c.get("/admin/panel", {{"Authorization", bearer("x.y-z_~+/==")}}).status);    // every character a token may have
+    ASSERT_EQ(200, c.get("/admin/panel", {{"Authorization", "bEaReR   abc123  "}}).status);      // scheme in any case, blanks around
+}
+
+UTEST(httpp_bearer_auth, only_paths_under_the_prefix_are_checked) {
+    local_server srv(token_site);
+    httpp::client c(srv.url());
+    ASSERT_EQ(200, c.get("/x").status);
+    ASSERT_EQ(200, c.get("/administrator").status); // "/admin" is a prefix of the text but not of the path
+}
+
+UTEST(httpp_bearer_auth, the_whole_site_is_checked_by_default) {
+    local_server srv([](httpp::server& s) { ok_route(s); httpp::bearer_auth().tokens({"t0k3n"}).install(s); });
+    httpp::client c(srv.url());
+    auto r = c.get("/x");
+    ASSERT_EQ(401, r.status);
+    ASSERT_STREQ("Bearer realm=\"Restricted\"", r.header("WWW-Authenticate").c_str());
+    ASSERT_EQ(200, c.get("/x", {{"Authorization", bearer("t0k3n")}}).status);
+}
+
+UTEST(httpp_bearer_auth, bad_settings_are_refused_and_change_nothing) {
+    httpp::bearer_auth a;
+    ASSERT_TRUE(rejects([&] { a.realm("a\"b"); }));
+    ASSERT_TRUE(rejects([&] { a.realm("a\\b"); }));
+    ASSERT_TRUE(rejects([&] { a.realm("a\nb"); }));
+    ASSERT_TRUE(rejects([&] { a.tokens({""}); }));
+    ASSERT_TRUE(rejects([&] { a.tokens({"has space"}); }));
+    ASSERT_TRUE(rejects([&] { a.tokens({"ok", "bad:token"}); }));
+    ASSERT_TRUE(rejects([&] { a.tokens({"=="}); }));
+    ASSERT_TRUE(rejects([&] { a.tokens({"a=b"}); }));
+    ASSERT_TRUE(rejects([&] { a.path_prefix("admin"); }));
+    ASSERT_TRUE(rejects([&] { a.path_prefix(""); }));
+    httpp::server s;
+    ASSERT_TRUE(rejects([&] { a.install(s); })); // no tokens
+}
+
+UTEST(httpp_bearer_auth, a_verifier_decides_and_can_work_with_or_without_tokens) {
+    local_server srv([](httpp::server& s) {
+        ok_route(s);
+        httpp::bearer_auth().verifier([](const std::string& t) { return t == "from-the-database"; }).install(s);
+    });
+    httpp::client c(srv.url());
+    ASSERT_EQ(401, c.get("/x").status);
+    ASSERT_EQ(401, c.get("/x", {{"Authorization", bearer("other")}}).status);
+    ASSERT_EQ(200, c.get("/x", {{"Authorization", bearer("from-the-database")}}).status);
+
+    local_server both([](httpp::server& s) {
+        ok_route(s);
+        httpp::bearer_auth().tokens({"fixed"}).verifier([](const std::string& t) { return t == "dynamic"; }).install(s);
+    });
+    httpp::client c2(both.url());
+    ASSERT_EQ(200, c2.get("/x", {{"Authorization", bearer("fixed")}}).status);
+    ASSERT_EQ(200, c2.get("/x", {{"Authorization", bearer("dynamic")}}).status);
+    ASSERT_EQ(401, c2.get("/x", {{"Authorization", bearer("nobody")}}).status);
+}
+
+UTEST(httpp_bearer_auth, a_throwing_verifier_never_lets_the_request_in) {
+    local_server srv([](httpp::server& s) {
+        ok_route(s);
+        httpp::bearer_auth().verifier([](const std::string&) -> bool { throw std::runtime_error("db down"); }).install(s);
+    });
+    httpp::client c(srv.url());
+    ASSERT_EQ(500, c.get("/x", {{"Authorization", bearer("t")}}).status);
+    ASSERT_EQ(401, c.get("/x").status); // no token: the verifier is not even asked
+}
+
 // ---------------------------------------------------------------- rate_limit
 
 UTEST(httpp_rate_limit, a_burst_passes_then_429_with_retry_after_and_the_bucket_refills) {

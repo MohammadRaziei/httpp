@@ -151,6 +151,35 @@ class BasicAuthMiddleware:
         app._add_basic_auth(self.users, self.realm, self.path_prefix, self.verifier)
 
 
+class BearerAuthMiddleware:
+    """Bearer token authentication (RFC 6750) with tokens that are fixed in advance: an API key, a service token. A request without a valid
+    `Authorization: Bearer <token>` gets 401 and a `WWW-Authenticate: Bearer realm="..."` challenge (with `error="invalid_token"` when a token was sent).
+
+    tokens: a list of str. Each is compared in constant time and kept in memory in clear text: this is a gate for a small tool or an internal service,
+    not a token service (no expiry, no scopes, no signatures; a JWT is not read). The token travels in clear text, so use it with TLS. A token is what
+    RFC 6750 allows after "Bearer": letters, digits and - . _ ~ + / (and "=" at the end), at least one character; another one can never be sent.
+    path_prefix limits the check to the paths under it ("/admin" covers "/admin" and "/admin/x", not "/administrator"); the default "/" covers
+    everything. Add CORSMiddleware first, so a browser's preflight (which carries no credentials) is answered before this one runs.
+    Empty `tokens`, a token that cannot be sent, a realm with a quote, a backslash or a control character, or a prefix that does not start with "/"
+    raises ValueError in add_middleware. (The C++ `httpp::bearer_auth` also takes a `verifier` function; the Python middleware does not: for a token
+    that is checked against a store, use a before_request hook or a dependency.)
+    """
+
+    def __init__(self, tokens=(), realm: str = "Restricted", path_prefix: str = "/"):
+        if isinstance(tokens, str):
+            raise TypeError("tokens is a list of str, not one str")
+        self.tokens = list(tokens)
+        if not all(isinstance(t, str) for t in self.tokens):
+            raise TypeError("tokens is a list of str")
+        if not isinstance(realm, str) or not isinstance(path_prefix, str):
+            raise TypeError("realm and path_prefix must be strings")
+        self.realm = realm
+        self.path_prefix = path_prefix
+
+    def install(self, app) -> None:
+        app._add_bearer_auth(self.tokens, self.realm, self.path_prefix)
+
+
 class RateLimitMiddleware:
     """A token bucket per client address: `requests_per_second` are earned, up to `burst` can be spent at once.
 

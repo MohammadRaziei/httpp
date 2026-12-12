@@ -24,6 +24,11 @@ def _cmd_run(args):
     from httpp import run
 
     try:
+        if args.env_file:  # before the app is imported: it may read the environment at import time (ADR-0134)
+            from httpp import dotenv
+
+            if not dotenv.load(args.env_file):
+                raise OSError(f"cannot find the .env file '{args.env_file}'")
         return run(args.app, args.host, args.port, workers=args.workers, reuse_port=args.reuse_port, log_level=args.log_level,
                    io_threads=args.io_threads, shutdown_timeout=args.shutdown_timeout,
                    reload=args.reload, reload_dirs=args.reload_dirs, reload_patterns=args.reload_patterns,
@@ -92,6 +97,8 @@ def build_parser():
     p_run.add_argument("--ssl-keyfile-password", default=None, metavar="PASSWORD", help="the password of an encrypted --ssl-keyfile")
     p_run.add_argument("--reuse-port", action="store_true", help="let other httpp processes share the port (Linux only)")
     p_run.add_argument("--log-level", choices=("trace", "debug", "info", "warning", "error", "off"), default=None)
+    p_run.add_argument("--env-file", default=None, metavar="FILE",
+                       help="read this .env file first, before the app is imported (a variable that is already set is kept)")
     p_run.set_defaults(func=_cmd_run)
 
     # Same three flags as a subcommand too: `httpp py path --cmake-dir`.

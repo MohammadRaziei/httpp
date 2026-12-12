@@ -19,6 +19,12 @@ such changes are listed under **Changed**).
 
 ### Added
 
+- **`httpp::bearer_auth` and `BearerAuthMiddleware` (ADR-0135).** Fixed-token authentication (RFC 6750, an API key) answered in C++: `app.add_middleware(BearerAuthMiddleware, tokens=["abc123"], path_prefix="/api")`;
+  in C++ `httpp::bearer_auth().tokens({...}).install(server&)`, which also takes a `verifier` function. A request without a valid token gets 401 and `WWW-Authenticate: Bearer realm="..."` and never reaches Python.
+- **`server::get_const` and `Server.get_const` (ADR-0136).** A GET route whose answer never changes (`app.get_const("/health", "ok")`) is kept in C++ and answered without a Python call or the GIL; it is listed in the
+  OpenAPI document like any route.
+- **`httpp.dotenv` for Python and `httpp py run --env-file FILE` (ADR-0134).** `from httpp import dotenv`: `parse`, `apply`, `load` and `find`, the C++ code of `httpp::dotenv` bound, so both languages read the same
+  syntax; they also bring `os.environ` up to date. `--env-file` reads the file before the app is imported.
 - **`--env-file FILE` for `httpp server` and `httpp browse` (ADR-0131).** The file is read before the options are, so an option can take its value from it (the password of an encrypted key, for
   example); a variable that is already set is kept. A missing or malformed file is exit code 1. `httpp::application` already had the option and now shares the code that reads it.
 - **`examples/application`**: a server with a command line in C++ (`httpp::application`) and its Python twin (`httpp py run main:app`), checked by `tests/python/test_examples.py`, and its page

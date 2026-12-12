@@ -84,6 +84,7 @@ cdef extern from "httpp/server.hpp" namespace "httpp":
     cdef cppclass cpp_server "httpp::server":
         cpp_server() except +
         void route(string method, string path, cpp_handler h) except +
+        void get_const(string path, string body, string content_type, int status) except +
         void route_async(string method, string path, cpp_async_handler h) except +
         void route_shared(string method, string path, cpp_shared_handler h) except +
         void route_io(string method, string path, cpp_io_handler h) except +

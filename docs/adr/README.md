@@ -96,6 +96,9 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0131](0131-env-file-for-the-native-commands.md) | `--env-file` for `httpp server` and `httpp browse`; one pre-scan (`load_env_file`) shared with `httpp::application`; only commands that have the option read a file | written, not compiled or run |
 | [0132](0132-curl-status-line-and-upload-type.md) | `httpp curl`: `-i`/`-D`/`-v` show the standard reason phrase (`HTTP/1.1 200 OK`); `-T` sends no form `Content-Type` | written, not compiled or run |
 | [0133](0133-trace-sending-carries-the-request-head.md) | `trace_step::sending` carries the request head as written; `httpp curl -v` prints it (`Host`, `Accept`, ... included) and redacts `Authorization` | written, not compiled or run |
+| [0134](0134-dotenv-for-python.md) | `httpp.dotenv` (`parse`, `apply`, `load`, `find`) bound from the C++ code, keeping `os.environ` up to date; `httpp py run --env-file` | written, built in a scratch directory |
+| [0135](0135-bearer-auth.md) | `httpp::bearer_auth` and `BearerAuthMiddleware`: fixed-token authentication (RFC 6750) in C++, with a `verifier` in C++ | written, partly verified |
+| [0136](0136-constant-routes.md) | `server::get_const` and `Server.get_const`: a GET route whose answer is kept in C++, no Python call per request | written, partly verified |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -106,7 +109,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0134** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0137** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

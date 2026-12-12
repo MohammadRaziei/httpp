@@ -132,6 +132,36 @@ private:
     std::function<bool(const std::string&, const std::string&)> verifier_;
 };
 
+// Bearer token authentication (RFC 6750) with tokens that are fixed in advance: an API key, a service token. A request whose Authorization header
+// is missing, is not "Bearer" or carries a token that is not in the list is answered 401 with `WWW-Authenticate: Bearer realm="..."` (and
+// `error="invalid_token"` when a token was sent); the rest goes on. The tokens are compared in constant time, every one of them, against the one that
+// came in, and they are kept in memory in clear text: this is a gate for a small tool or an internal service, not a token service (no expiry, no
+// scopes, no signatures: httpp does not read a JWT). The token travels in clear text, so use it on a TLS server (or behind a proxy that terminates
+// TLS). A browser's preflight carries no credentials: install cors before this. `path_prefix` works as in basic_auth.
+// A token is what RFC 6750 allows after "Bearer": letters, digits and - . _ ~ + / , with '=' only at the end; one that is empty or has another
+// character can never be sent and throws std::invalid_argument. No tokens at all (and no verifier) throws at install(). Every setter validates its
+// argument and throws std::invalid_argument, leaving the object unchanged.
+// `verifier` takes over the check: fn(token) returns true to let the request in (a database, a hash, an expiry check). With tokens and a verifier a
+// request passes when either accepts it. fn runs on a server thread for every protected request that carries a token, possibly from several threads
+// at once, so it must be thread-safe and quick, and it must compare secrets in constant time itself. If it throws, the exception goes to the
+// server's error handling (a 500), the request is not let in.
+class bearer_auth {
+public:
+    HTTPP_API explicit bearer_auth(std::string realm = "Restricted");
+    // No '"', '\\' or control characters (the realm goes into a quoted header value).
+    HTTPP_API bearer_auth& realm(std::string realm);
+    HTTPP_API bearer_auth& tokens(std::vector<std::string> tokens);
+    HTTPP_API bearer_auth& path_prefix(std::string prefix);
+    HTTPP_API bearer_auth& verifier(std::function<bool(const std::string& token)> fn);
+    HTTPP_API void install(server& s) const;
+
+private:
+    std::string realm_;
+    std::vector<std::string> tokens_;
+    std::string prefix_ = "/";
+    std::function<bool(const std::string&)> verifier_;
+};
+
 // A token bucket for every client address (server_request::client_ip, so put forwarded_headers first behind a proxy, or every request seems to come
 // from the proxy): `rate` requests per second are earned, up to `burst` can be spent at once. A request that finds the bucket empty is answered
 // 429 "Too Many Requests" with `Retry-After` (whole seconds, at least 1) and does not reach a handler. The table is bounded: at `max_clients`

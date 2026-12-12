@@ -157,9 +157,9 @@ graph TB
         ROUTE["Routing ✅"]
         STATIC["Static files + Range ✅"]
         HOOKS["Hooks (before/after/error) ✅"]
-        CONST["🎯 Const Response"]
+        CONST["Const Response ✅"]
         VALID["🎯 Validation (only cases that need no Python)"]
-        AUTH["Middleware: CORS, Basic auth, rate limit ✅"]
+        AUTH["Middleware: CORS, Basic and Bearer auth, rate limit ✅"]
         HANDLER["Handler Call ✅"]
     end
 
@@ -170,7 +170,7 @@ graph TB
     PROXY --> HANDLER
     ROUTE --> STATIC
     ROUTE --> HOOKS
-    PROXY -.-> CONST
+    PROXY --> CONST
     PROXY -.-> VALID
     ROUTE --> AUTH
 ```
@@ -228,7 +228,7 @@ sequenceDiagram
     T->>C: encrypted response
 ```
 
-> The TLS step (ADR-0040) and the static checks (Basic auth, rate limit, CORS, ADR-0037) exist today. The constant response is the goal.
+> The TLS step (ADR-0040), the static checks (Basic and Bearer auth, rate limit, CORS, ADR-0037 and ADR-0135) and the constant response (ADR-0136) exist today.
 
 ---
 
@@ -243,9 +243,9 @@ Every boundary costs something (context switch, copy, GIL). We **remove** the bo
 | Work | Status | Notes |
 |------|--------|-------|
 | Static files | ✅ fully in C++ | Python is never called |
-| Constant response (`get_const`) | 🎯 | simple and valuable |
+| Constant response (`get_const`) | ✅ in C++ ([ADR-0136](adr/0136-constant-routes.md)) | no Python call and no GIL; listed in OpenAPI like any route |
 | CORS, trusted hosts, https redirect, forwarded headers, Basic auth, rate limit | ✅ in C++ ([ADR-0037](adr/0037-middleware-through-use.md)) | installed with `server::use`, no Python call per request |
-| Static-token (bearer) auth | 🎯 | anything else that needs no Python logic |
+| Static-token (bearer) auth | ✅ in C++ ([ADR-0135](adr/0135-bearer-auth.md)) | `bearer_auth`; the Python middleware has no `verifier` |
 | Parameter type validation in C++ | 🎯 low value | a **valid** request still needs a Python `int`; only an **invalid** request avoids the GIL |
 | Build only the fields the handler asked for | ✅ | `RawRequest` shared with C++ and a lazy `ServerRequest`; only the needed path params are built |
 

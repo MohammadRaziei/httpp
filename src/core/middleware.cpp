@@ -505,6 +505,105 @@ void basic_auth::install(server& s) const {
     });
 }
 
+// ---------------------------------------------------------------- Bearer authentication
+
+namespace {
+
+// The characters of a token after "Bearer" (RFC 6750, token68): letters, digits and - . _ ~ + / , then '=' only at the end.
+bool is_bearer_token(const std::string& t) {
+    if (t.empty()) return false;
+    std::size_t i = 0;
+    while (i < t.size()) {
+        const unsigned char c = static_cast<unsigned char>(t[i]);
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '/';
+        if (!ok) break;
+        i++;
+    }
+    if (i == 0) return false; // '=' alone is not a token
+    while (i < t.size() && t[i] == '=') i++;
+    return i == t.size();
+}
+
+// "Bearer <token>" -> token. False for a missing header, another scheme or a token that is not one.
+bool parse_bearer_authorization(const std::string& header, std::string& token) {
+    std::size_t a = 0, b = header.size();
+    while (a < b && (header[a] == ' ' || header[a] == '\t')) a++;
+    while (b > a && (header[b - 1] == ' ' || header[b - 1] == '\t')) b--;
+    if (b - a < 8) return false; // "Bearer" + a blank + at least one character
+    const char* scheme = "bearer";
+    for (std::size_t i = 0; i < 6; i++)
+        if (std::tolower(static_cast<unsigned char>(header[a + i])) != scheme[i]) return false;
+    if (header[a + 6] != ' ' && header[a + 6] != '\t') return false;
+    std::size_t t = a + 7;
+    while (t < b && (header[t] == ' ' || header[t] == '\t')) t++;
+    token = header.substr(t, b - t);
+    return is_bearer_token(token);
+}
+
+} // namespace
+
+bearer_auth::bearer_auth(std::string realm) { this->realm(std::move(realm)); }
+
+bearer_auth& bearer_auth::realm(std::string realm) {
+    if (bad_header_char(realm) || realm.find('"') != std::string::npos || realm.find('\\') != std::string::npos)
+        throw std::invalid_argument("bearer_auth: the realm must not contain '\"', '\\' or control characters");
+    realm_ = std::move(realm);
+    return *this;
+}
+
+bearer_auth& bearer_auth::tokens(std::vector<std::string> tokens) {
+    for (const auto& t : tokens)
+        if (!is_bearer_token(t)) throw std::invalid_argument("bearer_auth: a token is letters, digits and - . _ ~ + / (and '=' at the end), at least one character");
+    tokens_ = std::move(tokens);
+    return *this;
+}
+
+bearer_auth& bearer_auth::path_prefix(std::string prefix) {
+    while (prefix.size() > 1 && prefix.back() == '/') prefix.pop_back();
+    if (prefix.empty() || prefix[0] != '/') throw std::invalid_argument("bearer_auth: the path prefix must start with '/'");
+    prefix_ = std::move(prefix);
+    return *this;
+}
+
+bearer_auth& bearer_auth::verifier(std::function<bool(const std::string&)> fn) {
+    verifier_ = std::move(fn);
+    return *this;
+}
+
+void bearer_auth::install(server& s) const {
+    if (tokens_.empty() && !verifier_) throw std::invalid_argument("bearer_auth: no tokens and no verifier are configured, every request would be refused");
+    struct policy {
+        std::string challenge, challenge_invalid, prefix;
+        std::vector<std::string> tokens;
+        std::function<bool(const std::string&)> verifier;
+    };
+    auto p = std::make_shared<policy>();
+    p->challenge = "Bearer realm=\"" + realm_ + "\"";
+    p->challenge_invalid = p->challenge + ", error=\"invalid_token\"";
+    p->prefix = prefix_;
+    p->tokens = tokens_;
+    p->verifier = verifier_;
+    s.use([p](const server_request& req, response& res) {
+        if (p->prefix != "/") {
+            const std::string& path = req.path;
+            if (path.compare(0, p->prefix.size(), p->prefix) != 0 || (path.size() > p->prefix.size() && path[p->prefix.size()] != '/')) return false;
+        }
+        bool ok = false;
+        std::string token;
+        const bool sent = parse_bearer_authorization(req.header("Authorization"), token);
+        if (sent) {
+            for (const auto& t : p->tokens) ok = same_text(t, token) || ok; // every entry is compared, so the time does not tell which token is close
+            if (!ok && p->verifier) ok = p->verifier(token);
+        }
+        if (ok) return false;
+        res.status = 401;
+        res.headers.emplace_back("Content-Type", "text/plain; charset=utf-8");
+        res.headers.emplace_back("WWW-Authenticate", sent ? p->challenge_invalid : p->challenge);
+        res.body = "Unauthorized";
+        return true;
+    });
+}
+
 // ---------------------------------------------------------------- rate limit
 
 rate_limit::rate_limit() = default;

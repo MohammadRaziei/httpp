@@ -89,6 +89,12 @@ cdef extern from "httpp/middleware.hpp" namespace "httpp":
         cpp_basic_auth& users(vector[string] v) except +
         cpp_basic_auth& path_prefix(string v) except +
         void install(cpp_server& s) except +
+    cdef cppclass cpp_bearer_auth "httpp::bearer_auth":
+        cpp_bearer_auth(string realm) except +
+        cpp_bearer_auth& realm(string v) except +
+        cpp_bearer_auth& tokens(vector[string] v) except +
+        cpp_bearer_auth& path_prefix(string v) except +
+        void install(cpp_server& s) except +
     cdef cppclass cpp_rate_limit "httpp::rate_limit":
         cpp_rate_limit() except +
         cpp_rate_limit& rate(double v) except +

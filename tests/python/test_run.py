@@ -155,6 +155,53 @@ def test_cli_run_wins_over_a_listen_call_at_import_time(app_dir, workers):
     assert "if __name__" in err
 
 
+ENV_APP = '''
+import os
+from httpp import Server
+
+AT_IMPORT = os.environ.get("HTTPP_TEST_RUN_ENV_FILE", "unset")  # read when the module is imported
+
+app = Server()
+
+@app.get("/env")
+def env():
+    return AT_IMPORT + "|" + os.environ.get("HTTPP_TEST_RUN_ENV_FILE", "unset")
+'''
+
+
+def get_text(port, path):
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
+        s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+        data = b""
+        while chunk := s.recv(4096):
+            data += chunk
+    return data.split(b"\r\n\r\n", 1)[1].decode()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM")
+def test_cli_run_reads_an_env_file_before_the_app_is_imported(tmp_path):
+    (tmp_path / "envapp.py").write_text(ENV_APP)
+    (tmp_path / "app.env").write_text("HTTPP_TEST_RUN_ENV_FILE=from-file\n")
+    port = free_port()
+    proc = subprocess.Popen([sys.executable, "-m", "httpp", "py", "run", "envapp:app", "--port", str(port), "--env-file", "app.env"],
+                            cwd=tmp_path, env=child_env())
+    try:
+        assert wait_for(lambda: get_text(port, "/env")) == "from-file|from-file"  # seen at import time and later
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(15) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_cli_run_reports_a_missing_or_malformed_env_file_and_exits_1(tmp_path):
+    (tmp_path / "envapp.py").write_text(ENV_APP)
+    (tmp_path / "bad.env").write_text("this is not an assignment\n")
+    for name, expected in (("none.env", "cannot find the .env file"), ("bad.env", "line 1")):
+        r = subprocess.run([sys.executable, "-m", "httpp", "py", "run", "envapp:app", "--env-file", name], cwd=tmp_path, env=child_env(), capture_output=True, text=True)
+        assert r.returncode == 1 and expected in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
 def test_cli_run_reports_a_bad_target_and_exits_1(app_dir):
     r = subprocess.run([sys.executable, "-m", "httpp", "py", "run", "myapp:missing"], cwd=app_dir, env=child_env(), capture_output=True, text=True)
     assert r.returncode == 1 and "no attribute 'missing'" in r.stderr and "Traceback" not in r.stderr

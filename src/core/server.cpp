@@ -1354,6 +1354,18 @@ void server::route_ws(const std::string& path, ws_handler h) {
     impl_->add_route("GET", path, std::move(r));
 }
 
+void server::get_const(const std::string& path, std::string body, std::string content_type, int status) {
+    if (status < 100 || status > 599) throw std::invalid_argument("get_const: the status must be 100 to 599");
+    for (unsigned char c : content_type)
+        if (c < 0x20 || c == 0x7f) throw std::invalid_argument("get_const: the content type must not contain control characters");
+    const auto answer = std::make_shared<const std::string>(std::move(body));
+    route("GET", path, [answer, content_type = std::move(content_type), status](const server_request&, response& res) {
+        res.status = status;
+        res.headers.emplace_back("Content-Type", content_type);
+        res.body = *answer;
+    });
+}
+
 void server::get(const std::string& path, handler h) { route("GET", path, std::move(h)); }
 void server::post(const std::string& path, handler h) { route("POST", path, std::move(h)); }
 void server::put(const std::string& path, handler h) { route("PUT", path, std::move(h)); }

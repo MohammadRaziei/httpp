@@ -8,6 +8,7 @@ httpp_python.pyx has the rest. Both modules in one process use the one logger re
 """
 
 from libcpp.string cimport string
+from libcpp.vector cimport vector
 from libcpp cimport bool as cbool
 
 import os
@@ -233,3 +234,75 @@ def _set_logger_level(name, int levelno):
 def _log_from_cpp(name, int levelno, where, message, int count=1, int threads=0):
     """For the tests: log `count` records on the C++ logger `name` from this thread (GIL held) and from `threads` library threads."""
     httpp_py_log_from_cpp(name.encode("utf-8"), levelno, where.encode("utf-8"), message.encode("utf-8"), count, threads)
+
+
+# ---------------------------------------------------------------------------------------------
+# .env files (httpp::dotenv in httpp/utils.hpp, ADR-0129). One implementation of the syntax: the C++ one. The Python side is httpp/dotenv.py,
+# which also brings os.environ up to date (C++ changes the process environment, and os.environ is a copy that Python took when it started).
+# The functions here take and return bytes, as the environment does.
+# ---------------------------------------------------------------------------------------------
+
+cdef extern from *:
+    """
+    #include <string>
+    #include <vector>
+    #include "httpp/path.hpp"
+    #include "httpp/utils.hpp"
+
+    // The pairs of httpp::dotenv::parse as one flat list: key, value, key, value, ...
+    static std::vector<std::string> httpp_py_dotenv_parse(const std::string& text) {
+        std::vector<std::string> flat;
+        for (const auto& item : httpp::dotenv::parse(text)) {
+            flat.push_back(item.first);
+            flat.push_back(item.second);
+        }
+        return flat;
+    }
+    static std::size_t httpp_py_dotenv_apply(const std::string& text, bool override_existing) {
+        return httpp::dotenv::apply(text, override_existing);
+    }
+    // The nearest file as a path, "" when there is none.
+    static std::string httpp_py_dotenv_find(const std::string& start, const std::string& name) {
+        return httpp::dotenv::find(httpp::path(start), name).str();
+    }
+    // The value of an environment variable; false when it is not set.
+    static bool httpp_py_env_get(const std::string& name, std::string& out) {
+        const std::optional<std::string> value = httpp::env::get(name);
+        if (!value) return false;
+        out = *value;
+        return true;
+    }
+    """
+    vector[string] httpp_py_dotenv_parse(const string& text) except +
+    size_t httpp_py_dotenv_apply(const string& text, cbool override_existing) except +
+    string httpp_py_dotenv_find(const string& start, const string& name) except +
+    cbool httpp_py_env_get(const string& name, string& out) except +
+
+
+def _dotenv_parse(bytes text):
+    """The (key, value) pairs of a .env text, as bytes, in the order of the text. RuntimeError (\"line N: ...\") for a malformed line."""
+    cdef vector[string] flat = httpp_py_dotenv_parse(text)
+    cdef list pairs = []
+    cdef size_t i = 0
+    while i + 1 < flat.size():
+        pairs.append((flat[i], flat[i + 1]))
+        i += 2
+    return pairs
+
+
+def _dotenv_apply(bytes text, cbool override_existing):
+    """Puts the assignments of a .env text into the process environment (not into os.environ); returns how many variables it set."""
+    return httpp_py_dotenv_apply(text, override_existing)
+
+
+def _dotenv_find(start, name):
+    """The nearest file called `name` in `start` or above it, as bytes; b\"\" when there is none."""
+    return httpp_py_dotenv_find(_fs(start), _fs(name))
+
+
+def _env_get(name):
+    """The value of an environment variable of the process, as bytes, or None."""
+    cdef string out
+    if httpp_py_env_get(_fs(name), out):
+        return out
+    return None

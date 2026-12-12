@@ -484,6 +484,7 @@ httpp py run main:app --host 0.0.0.0 --port 8000
 httpp py run main:app --workers 4             # four processes sharing the port (Linux only)
 httpp py run main:app --workers auto          # one per usable CPU
 httpp py run main:app --reload                # development: restart when a .py file changes
+httpp py run main:app --env-file .env           # read a .env file before the app is imported (a variable that is already set is kept)
 ```
 
 - `run()` stops on **Ctrl+C or SIGTERM**, gracefully: the port closes at once, requests in progress finish (they are answered with
@@ -601,6 +602,18 @@ PEM files (certificate chain, leaf first; private key), TLS 1.2 and 1.3, no clie
 not watched: restart after renewing. One port serves TLS or plain HTTP, never both; a plain request to a TLS port is dropped. `request.secure` / `request.scheme` tell a handler which one it got.
 Behind a proxy that terminates TLS, `add_middleware(HTTPSRedirectMiddleware, trust_forwarded_proto=True)` redirects what arrived as plain http.
 
+### Constant answers
+
+A route whose answer never changes (a health check, a version, a `robots.txt`) can be kept in C++ and answered without calling Python at all:
+
+```python
+app.get_const("/health", "ok")
+app.get_const("/version.json", '{"version": "1.2.3"}', content_type="application/json")
+```
+
+`body` is a `str` (UTF-8, `text/plain; charset=utf-8` unless you give a type) or `bytes`. No Python function runs and the GIL is not taken, so such a route costs what a static
+file costs. It is listed in the OpenAPI document like any route (`summary`, `tags`, `status_code`, ... work). In C++: `server.get_const("/health", "ok")`.
+
 ### Middleware
 
 ```python
@@ -616,6 +629,9 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 The options are Starlette's. The work runs in C++ without the GIL: a CORS preflight is answered on the I/O thread and never reaches Python.
 `before_request` hooks run after the middleware, `after_request` hooks before it. In C++: `httpp::cors().allow_origins({...}).install(server&)`,
 `httpp::trusted_host({...}).install(server&)` (`httpp/middleware.hpp`), or your own pair of hooks with `server::use(before, after)`.
+Authentication that needs no Python is middleware too: `BasicAuthMiddleware(users={"alice": "s3cret"})` and `BearerAuthMiddleware(tokens=["abc123"])` (an API key: `Authorization: Bearer abc123`),
+and `RateLimitMiddleware`. A request without a valid credential is answered 401 in C++ and never reaches Python. In C++: `httpp::basic_auth()`, `httpp::bearer_auth().tokens({...})`
+(both also take a `verifier` function that checks against your own store) and `httpp::rate_limit()`. The credentials are kept in memory in clear text and travel in clear text: use TLS.
 Not supported: ASGI middleware. `HTTPSRedirectMiddleware` sends plain requests to the https address (see TLS below).
 
 ## C++
@@ -720,7 +736,8 @@ can depend on an option. The whole page, with the tables, is [A program with a c
 nearest `.env` from the current folder upward, and a variable that is already set stays unless you pass `true` as the second argument.
 `dotenv::parse(text)` gives the pairs without touching the environment. It reads `NAME=value`, `export NAME=value`, `#` comments, `'literal'`
 and `"escaped\n"` values, and `${NAME}` and `${NAME:-default}`; a bad line throws `std::runtime_error` with its line number. `httpp::application`
-takes `--env-file FILE`, and `app.dotenv()` also reads the nearest `.env`. Python has `os.environ` and `python-dotenv` for this.
+takes `--env-file FILE`, and `app.dotenv()` also reads the nearest `.env`. In Python the same code is `httpp.dotenv` (`from httpp import dotenv`: `load`, `apply`,
+`parse`, `find`; it also brings `os.environ` up to date), and `httpp py run main:app --env-file .env` reads the file before the app is imported.
 
 ## Build from source
 

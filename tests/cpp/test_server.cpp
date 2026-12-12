@@ -64,6 +64,43 @@ UTEST(httpp_server, serves_a_registered_get_route) {
     ASSERT_STREQ("pong", res.body.c_str());
 }
 
+UTEST(httpp_server, get_const_answers_with_a_fixed_status_type_and_body) {
+    httpp::server s;
+    s.get_const("/health", "ok");
+    s.get_const("/version.json", "{\"v\":1}", "application/json", 202);
+    s.get_const("/bin", std::string("a\0b", 3), "application/octet-stream");
+
+    running_server rs(std::move(s));
+    httpp::client cli("127.0.0.1", rs.port);
+
+    httpp::response a = cli.get("/health");
+    ASSERT_EQ(200, a.status);
+    ASSERT_STREQ("ok", a.body.c_str());
+    ASSERT_STREQ("text/plain; charset=utf-8", a.header("Content-Type").c_str());
+
+    httpp::response b = cli.get("/version.json");
+    ASSERT_EQ(202, b.status);
+    ASSERT_STREQ("{\"v\":1}", b.body.c_str());
+    ASSERT_STREQ("application/json", b.header("Content-Type").c_str());
+
+    httpp::response c = cli.get("/bin");
+    ASSERT_EQ(3u, c.body.size());
+    ASSERT_TRUE(c.body == std::string("a\0b", 3));
+
+    ASSERT_STREQ("ok", cli.get("/health").body.c_str()); // the same answer every time
+}
+
+UTEST(httpp_server, get_const_refuses_a_bad_status_or_content_type) {
+    httpp::server s;
+    bool bad_status = false, low_status = false, bad_type = false;
+    try { s.get_const("/x", "b", "text/plain", 600); } catch (const std::invalid_argument&) { bad_status = true; }
+    try { s.get_const("/x", "b", "text/plain", 99); } catch (const std::invalid_argument&) { low_status = true; }
+    try { s.get_const("/x", "b", "text/plain\r\nX-Evil: 1"); } catch (const std::invalid_argument&) { bad_type = true; }
+    ASSERT_TRUE(bad_status);
+    ASSERT_TRUE(low_status);
+    ASSERT_TRUE(bad_type);
+}
+
 UTEST(httpp_server, unregistered_route_returns_404) {
     httpp::server s;
     running_server rs(std::move(s));

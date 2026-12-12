@@ -9,7 +9,7 @@ import Only from '@site/src/components/Only';
 
 <Only lang="python">
 
-The command line of a Python server is `httpp py run main:app`, which has the same `--host`, `--port`, `--ssl-certfile`, `--ssl-keyfile`, `--shutdown-timeout` and `--log-level` options as the C++ `httpp::application` below. The rest of this page is about C++.
+The command line of a Python server is `httpp py run main:app`, which has the same `--host`, `--port`, `--ssl-certfile`, `--ssl-keyfile`, `--shutdown-timeout`, `--log-level` and `--env-file` options as the C++ `httpp::application` below. The rest of this page is about C++.
 
 </Only>
 
@@ -111,6 +111,30 @@ It returns the exit code for `main`:
 
 Call `run` once. It owns no event loop and no thread of its own (the server does), reads no config file and watches no files.
 
+</Only>
+
+<Only lang="python">
+
+## `.env` files
+
+`httpp py run main:app --env-file .env` loads a file of `NAME=value` lines into the environment before the app is imported, so a module can read `os.environ` at import time. A variable that is already set is kept: the shell, a container or CI wins over the file. The same code is a module, `httpp.dotenv`, and it brings `os.environ` up to date as well:
+
+```python
+from httpp import dotenv
+
+path = dotenv.find()                              # the nearest .env from the current folder upward, or None
+if path:
+    dotenv.load(path)
+dotenv.load(".env.local", override=True)         # the file wins over what is already set
+dotenv.parse("A=1\nB=${A}2\n")                   # {"A": "1", "B": "12"}; nothing is set
+```
+
+The syntax is read by the same C++ code as in C++: `NAME=value`, `export NAME=value`, `#` comments, `'literal'` and `"escaped\n"` values, `${NAME}` and `${NAME:-default}`. A value cannot run over several lines (write `\n` inside double quotes), and a malformed line raises `ValueError` that names it (`line 3: ...`, with the file name in front for `load`); nothing is applied then.
+
+</Only>
+
+<Only lang="cpp">
+
 ## `.env` files
 
 `--env-file FILE` (also an option of `httpp server` and `httpp browse`) loads a file of `NAME=value` lines into the environment before the command line is parsed, so an option can take its value from it (`--ssl-keyfile-password` reads `HTTPP_SSL_KEYFILE_PASSWORD`). With `app.dotenv()` the application also reads the nearest `.env` file from the current folder upward, when there is one. A variable that is already set is kept: the shell, a container or CI wins over the file.
@@ -134,6 +158,6 @@ The syntax, one assignment to a line:
 - `"double quotes"` turn `\n`, `\r`, `\t`, `\"`, `\\` and `\$` into their characters;
 - `${NAME}` and `${NAME:-default}` are replaced in unquoted and double quoted values, by an earlier line of the file, else by the environment; the default is used when the variable is not set or is empty. `$NAME` without braces is not expanded.
 
-A value cannot run over several lines (write `\n` inside double quotes), and a bad line throws `std::runtime_error` that names it (`line 3: ...`, with the file name in front for `load`); nothing is applied then. `httpp::env` (`get`, `set`, `unset`, `scope`) is what `dotenv` uses to change the environment. In Python, `os.environ` and `python-dotenv` do the same job.
+A value cannot run over several lines (write `\n` inside double quotes), and a bad line throws `std::runtime_error` that names it (`line 3: ...`, with the file name in front for `load`); nothing is applied then. `httpp::env` (`get`, `set`, `unset`, `scope`) is what `dotenv` uses to change the environment. In Python the same code is `httpp.dotenv` (see below).
 
 </Only>

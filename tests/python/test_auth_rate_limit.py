@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 
 import httpp
-from httpp import BasicAuthMiddleware, ProxyHeadersMiddleware, RateLimitMiddleware, Server
+from httpp import BasicAuthMiddleware, BearerAuthMiddleware, ProxyHeadersMiddleware, RateLimitMiddleware, Server
 
 
 @contextmanager
@@ -85,6 +85,55 @@ def test_basic_auth_bad_arguments():
     for bad in (dict(users={}), dict(users={"u": "p"}, realm='a"b'), dict(users={"u": "p"}, path_prefix="admin")):
         with pytest.raises(ValueError):
             app.add_middleware(BasicAuthMiddleware, **bad)
+
+
+def bearer(token):
+    return {"Authorization": "Bearer " + token}
+
+
+def test_bearer_auth_refuses_without_a_known_token_and_lets_the_right_one_in():
+    app = make_app()
+    app.add_middleware(BearerAuthMiddleware, tokens=["abc123", "x.y-z_~+/=="], realm="Tools", path_prefix="/admin")
+    with running(app) as addr:
+        status, headers, _ = call(addr, "/admin/panel")
+        assert status == 401
+        assert headers["www-authenticate"] == 'Bearer realm="Tools"'  # nothing was sent: no error attribute
+        status, headers, _ = call(addr, "/admin/panel", bearer("nope"))
+        assert status == 401
+        assert headers["www-authenticate"] == 'Bearer realm="Tools", error="invalid_token"'
+        assert call(addr, "/admin/panel", bearer("abc12"))[0] == 401  # a prefix of a token
+        assert call(addr, "/admin/panel", bearer("abc1234"))[0] == 401
+        assert call(addr, "/admin/panel", {"Authorization": "abc123"})[0] == 401  # no scheme
+        assert call(addr, "/admin/panel", basic("alice", "abc123"))[0] == 401  # another scheme
+        assert call(addr, "/admin/panel", bearer("abc123"))[0] == 200
+        assert call(addr, "/admin/panel", bearer("x.y-z_~+/=="))[0] == 200
+        assert call(addr, "/admin/panel", {"Authorization": "bEaReR   abc123  "})[0] == 200  # scheme in any case, blanks around
+        assert call(addr, "/x")[0] == 200  # outside the prefix
+
+
+def test_bearer_auth_covers_everything_by_default():
+    app = make_app()
+    app.add_middleware(BearerAuthMiddleware, tokens=["t0k3n"])
+    with running(app) as addr:
+        status, headers, _ = call(addr, "/x")
+        assert status == 401 and headers["www-authenticate"] == 'Bearer realm="Restricted"'
+        assert call(addr, "/x", bearer("t0k3n"))[0] == 200
+
+
+def test_bearer_auth_bad_arguments():
+    for bad, error in (
+        (dict(tokens=[]), ValueError),  # no tokens: every request would be refused
+        (dict(tokens=[""]), ValueError),
+        (dict(tokens=["has space"]), ValueError),
+        (dict(tokens=["a=b"]), ValueError),
+        (dict(tokens=["ok"], realm='a"b'), ValueError),
+        (dict(tokens=["ok"], path_prefix="admin"), ValueError),
+        (dict(tokens="one-str"), TypeError),
+        (dict(tokens=[1]), TypeError),
+        (dict(tokens=["ok"], realm=1), TypeError),
+    ):
+        with pytest.raises(error):
+            make_app().add_middleware(BearerAuthMiddleware, **bad)
 
 
 def test_rate_limit_answers_429_with_retry_after_and_refills():

@@ -1298,6 +1298,47 @@ class Server(_Server):
     def get(self, path, **meta):
         return self.route(path, ("GET",), **meta)
 
+    def get_const(self, path, body, *, content_type=None, status_code=200, **meta):
+        """A GET route whose answer never changes: a health check, a version, a robots.txt (ADR-0136).
+
+            app.get_const("/health", "ok")
+            app.get_const("/version.json", '{"version": "1.2.3"}', content_type="application/json")
+
+        The status, the Content-Type and the body are kept in C++ and a request is answered from them: no Python call and no GIL, so it costs
+        what a static file costs. `body` is a str (sent as UTF-8; the type is text/plain; charset=utf-8 unless you give one) or bytes (application/octet-stream).
+        The path has no parameters. summary, description, tags, deprecated, include_in_schema and security shape the OpenAPI document as in route(),
+        where the route is listed with its status_code; response_model is not accepted, since nothing is built or checked. ValueError for a path
+        with parameters, a status outside 100..599 or a content type with a control character. Returns the server, to chain.
+        """
+        unknown = set(meta) - (_ROUTE_META - {"response_model"})
+        if unknown:
+            raise TypeError(f"get_const() got unexpected options {sorted(unknown)}; known: {sorted(_ROUTE_META - {'response_model'})}")
+        if isinstance(body, str):
+            data, default_type = body.encode("utf-8"), "text/plain; charset=utf-8"
+        elif isinstance(body, (bytes, bytearray, memoryview)):
+            data, default_type = bytes(body), "application/octet-stream"
+        else:
+            raise TypeError("body is a str or bytes")
+        if content_type is None:
+            content_type = default_type
+        elif not isinstance(content_type, str):
+            raise TypeError("content_type is a str")
+        if not isinstance(status_code, int) or isinstance(status_code, bool):
+            raise TypeError("status_code is an int")
+        _params.path_types(path)  # a malformed path fails here
+        if "{" in path:
+            raise ValueError(f"get_const: the path {path!r} has parameters; a constant answer cannot depend on them")
+        if "security" in meta:
+            meta = dict(meta, security=_security.requirements(meta["security"], self._security_schemes, f"route {path!r}"))
+        self._add_const_route(path, data, content_type, status_code)  # C++ checks the status and the type: a refusal leaves no route in the document
+
+        def answer():  # what the OpenAPI document sees; C++ answers the request, this is never called
+            return data
+
+        self._routes.append(_params.Route(path, ("GET",), answer, _params.make_plan(answer, path), dict(meta, status_code=status_code)))
+        self._openapi.reset()
+        return self
+
     def post(self, path, **meta):
         return self.route(path, ("POST",), **meta)
 
@@ -1341,7 +1382,7 @@ class Server(_Server):
 
     def add_middleware(self, middleware_class, **options):
         """app.add_middleware(CORSMiddleware, allow_origins=["*"]): install a ready-made middleware from
-        httpp.middleware (CORSMiddleware, TrustedHostMiddleware, GZipMiddleware, HTTPSRedirectMiddleware, ProxyHeadersMiddleware, BasicAuthMiddleware, RateLimitMiddleware). They run in C++ without the GIL,
+        httpp.middleware (CORSMiddleware, TrustedHostMiddleware, GZipMiddleware, HTTPSRedirectMiddleware, ProxyHeadersMiddleware, BasicAuthMiddleware, BearerAuthMiddleware, RateLimitMiddleware). They run in C++ without the GIL,
         before_request hooks run after them, and after_request hooks before them. Options are validated here."""
         if not (isinstance(middleware_class, type) and callable(getattr(middleware_class, "install", None))):
             raise TypeError("add_middleware() takes a class from httpp.middleware (arbitrary ASGI middleware is not supported)")
