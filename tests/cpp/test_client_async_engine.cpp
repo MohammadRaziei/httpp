@@ -63,9 +63,9 @@ UTEST(client_async, builds_the_request_from_the_builder) {
 UTEST(client_async, bearer_token_and_an_explicit_authorization_header) {
     testutil::local_server srv(add_echo);
     auto f1 = httpp::request(srv.url("/echo")).bearer("tok").run_async();
-    ASSERT_TRUE(has(get(f1), "auth=Bearer tok"));
+    { const auto response = get(f1); ASSERT_TRUE(has(response, "auth=Bearer tok")); }
     auto f2 = httpp::request(srv.url("/echo")).bearer("tok").header("Authorization", "Custom z").run_async();
-    ASSERT_TRUE(has(get(f2), "auth=Custom z")); // the caller's header wins
+    { const auto response = get(f2); ASSERT_TRUE(has(response, "auth=Custom z")); } // the caller's header wins
 }
 
 UTEST(client_async, body_methods_send_the_body_and_a_default_content_type) {
@@ -88,7 +88,7 @@ UTEST(client_async, body_methods_send_the_body_and_a_default_content_type) {
         ASSERT_TRUE(has(rm, "body=zz"));
     }
     auto opt = httpp::request(srv.url("/echo")).method("OPTIONS").run_async();
-    ASSERT_TRUE(has(get(opt), "method=OPTIONS"));
+    { const auto response = get(opt); ASSERT_TRUE(has(response, "method=OPTIONS")); }
 }
 
 UTEST(client_async, head_has_headers_and_no_body) {
@@ -108,9 +108,9 @@ UTEST(client_async, bad_input_comes_back_as_an_error_not_an_exception) {
     ASSERT_EQ(0, r1.status);
     ASSERT_TRUE(r1.error == httpp::error_kind::invalid_url);
     auto f2 = httpp::request("http://127.0.0.1:1/").method("BREW").run_async();
-    ASSERT_TRUE(get(f2).error == httpp::error_kind::unsupported_method);
-    auto f3 = httpp::request("http://127.0.0.1:1/").timeout(2).run_async(); // nothing listens there
-    ASSERT_TRUE(get(f3).error == httpp::error_kind::connection);
+    { const auto response = get(f2); ASSERT_TRUE(response.error == httpp::error_kind::unsupported_method); }
+    auto f3 = httpp::request("http://127.0.0.1:1/").timeout(10).run_async(); // nothing listens there; Windows reports the refusal after about 2 s, so a 2 s limit would be a race
+    { const auto response = get(f3); ASSERT_TRUE(response.error == httpp::error_kind::connection); }
 }
 
 UTEST(client_async, timeout_is_reported_as_a_timeout) {
@@ -187,7 +187,7 @@ UTEST(client_async_redirects, a_loop_ends_in_too_many_redirects) {
 UTEST(client_async_redirects, a_redirect_without_a_location_is_returned_as_it_is) {
     testutil::local_server srv(add_redirects);
     auto f = httpp::request(srv.url("/nolocation")).max_redirects(20).run_async();
-    ASSERT_EQ(302, get(f).status);
+    { const auto response = get(f); ASSERT_EQ(302, response.status); }
 }
 
 UTEST(client_async_redirects, credentials_stay_on_the_same_origin_and_are_dropped_across_origins) {
@@ -238,9 +238,9 @@ UTEST(async_client_engine, applies_base_path_defaults_and_per_call_overrides) {
     httpp::async_client ac(srv.url("/api/v1/"), 2);
     ac.header("X-Test", "default").header("X-Other", "o").basic_auth("u", "p");
     auto f1 = ac.get("/echo");
-    ASSERT_TRUE(get(f1).body == "x=default;y=o;auth=Basic dTpw");
+    { const auto response = get(f1); ASSERT_TRUE(response.body == "x=default;y=o;auth=Basic dTpw"); }
     auto f2 = ac.get("echo", {{"X-Test", "override"}}); // no leading slash is fine; per-call header replaces the default
-    ASSERT_TRUE(get(f2).body == "x=override;y=o;auth=Basic dTpw");
+    { const auto response = get(f2); ASSERT_TRUE(response.body == "x=override;y=o;auth=Basic dTpw"); }
 }
 
 UTEST(async_client_engine, post_put_patch_delete_and_send) {
@@ -250,11 +250,11 @@ UTEST(async_client_engine, post_put_patch_delete_and_send) {
     auto rp = get(p);
     ASSERT_TRUE(has(rp, "method=POST") && has(rp, "body=body1") && has(rp, "ctype=text/plain"));
     auto d = ac.del("/echo", "gone");
-    ASSERT_TRUE(has(get(d), "method=DELETE"));
+    { const auto response = get(d); ASSERT_TRUE(has(response, "method=DELETE")); }
     auto s = ac.send("PATCH", "/echo", {}, "pp");
-    ASSERT_TRUE(has(get(s), "method=PATCH"));
+    { const auto response = get(s); ASSERT_TRUE(has(response, "method=PATCH")); }
     auto bad = ac.send("BREW", "/echo");
-    ASSERT_TRUE(get(bad).error == httpp::error_kind::unsupported_method);
+    { const auto response = get(bad); ASSERT_TRUE(response.error == httpp::error_kind::unsupported_method); }
 }
 
 UTEST(async_client_engine, at_most_max_connections_requests_run_at_a_time) {
@@ -272,7 +272,7 @@ UTEST(async_client_engine, at_most_max_connections_requests_run_at_a_time) {
     httpp::async_client ac(srv.url(), 2);
     std::vector<std::future<httpp::response>> fs;
     for (int i = 0; i < 8; ++i) fs.push_back(ac.get("/w"));
-    for (auto& f : fs) ASSERT_EQ(200, get(f).status);
+    for (auto& f : fs) { const auto response = get(f); ASSERT_EQ(200, response.status); }
     ASSERT_TRUE(peak.load() <= 2);
     ASSERT_TRUE(peak.load() >= 1);
 }
@@ -281,10 +281,10 @@ UTEST(async_client_engine, follows_redirects_when_asked) {
     testutil::local_server srv(add_redirects);
     httpp::async_client ac(srv.url(), 2);
     auto first = ac.get("/start");
-    ASSERT_EQ(302, get(first).status);
+    { const auto response = get(first); ASSERT_EQ(302, response.status); }
     ac.max_redirects(20);
     auto f = ac.get("/start");
-    ASSERT_TRUE(get(f).body == "end:1");
+    { const auto response = get(f); ASSERT_TRUE(response.body == "end:1"); }
 }
 
 UTEST(async_client_engine, a_bad_base_url_throws_at_construction) {
@@ -312,9 +312,9 @@ UTEST(client_async, https_with_a_ca_file) {
     ASSERT_EQ(200, r.status);
     ASSERT_TRUE(r.body == "secure");
     auto bad = httpp::request("https://127.0.0.1:" + std::to_string(srv.port())).run_async(); // system roots: self-signed
-    ASSERT_TRUE(get(bad).error == httpp::error_kind::tls);
+    { const auto response = get(bad); ASSERT_TRUE(response.error == httpp::error_kind::tls); }
     auto off = httpp::request("https://127.0.0.1:" + std::to_string(srv.port())).verify(false).run_async();
-    ASSERT_EQ(200, get(off).status);
+    { const auto response = get(off); ASSERT_EQ(200, response.status); }
 }
 
 // ------------------------------------------------------------------ callback forms

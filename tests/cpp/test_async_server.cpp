@@ -562,6 +562,12 @@ UTEST(async_server, a_known_length_stream_that_comes_up_short_drops_the_connecti
 
 // ADR-0114: the next piece of a streamed body is read while the previous one is written, and never more than one piece ahead.
 UTEST(async_server, a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish_and_no_further) {
+#ifdef _WIN32
+    // The test needs a write that cannot finish while the client reads nothing. Windows takes all four 24 MiB pieces into the sockets at
+    // once (4 were read in 500 ms on the CI runner), so the premise is not reachable there and the count says nothing about the engine
+    // (ADR-0139). The property is checked on Linux and macOS.
+    return;
+#endif
     static constexpr std::size_t piece_size = 24u * 1024 * 1024; // more than the socket buffers of both sides: the write waits for the client
     auto calls = std::make_shared<std::atomic<int>>(0);
     fixture f([calls](const http_request&) {

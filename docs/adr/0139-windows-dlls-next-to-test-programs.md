@@ -45,9 +45,13 @@ None of this ran on Windows before ADR-0137 (ctest was skipped there), so these 
 
 - The DLL fault was the cause of the timeouts: the program now starts. Then it died with 0xC0000409 (a "fast fail": `std::terminate`, `abort()` or the C runtime's invalid-parameter handler) in a test the log does not name, because its output
   was buffered and cut in the middle of a line. `tests/utest/utest_main.cxx` now writes unbuffered and says on stderr which of the three it was, so the next run names the test and the reason.
-- `async_server.a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish_and_no_further` failed at its `ASSERT_EQ(2, calls)`; MSVC's `ASSERT_EQ` prints no values, so the test now prints the number it saw. Whether Windows buffers more of
-  a 24 MiB write than the test assumes, or the engine reads further ahead there, is not known yet.
-- `client_socks5.set_proxy_takes_a_socks_url_and_refuses_what_it_cannot_speak` passes but takes 60 s on Windows (17 ms elsewhere): something in it waits for a timeout. Not looked at yet.
+- The crash was `std::terminate` after `std::future_error: no state`, in `client_async.bad_input_comes_back_as_an_error_not_an_exception`. Two faults of the test, not of the engine: it connects to a closed port with a 2 s limit and Windows needs about
+  2 s to report a refusal (so the answer was a timeout, not `connection`), and utest's `ASSERT_TRUE(x)` evaluates `x` a second time to print "Actual", which consumed an already consumed future. Sixteen assertions of that file had the form
+  `ASSERT_*(get(f)...)`; each now takes the response first. The limit is 10 s.
+- `async_server.a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish_and_no_further` read 4 pieces (expected 2) with the client reading nothing: Windows takes 96 MiB of overlapped sends without a reader, so the premise of the test does not
+  hold there. It returns early on Windows; whether the engine itself reads further ahead there is not shown by this test.
+- `client_socks5.set_proxy_takes_a_socks_url_and_refuses_what_it_cannot_speak` passes but takes 60 s on Windows (17 ms elsewhere): something in it waits for a timeout, probably the destruction of the socks test server while the engine still pools its
+  tunnel. Not looked at yet.
 
 ## Related
 
