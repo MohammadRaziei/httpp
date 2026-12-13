@@ -295,10 +295,10 @@ UTEST(async_client_engine, a_bad_base_url_throws_at_construction) {
 
 UTEST(async_client_engine, an_unreachable_server_is_an_error_response_and_the_slot_is_freed) {
     httpp::async_client ac("http://127.0.0.1:1", 1);
-    ac.timeout(2);
+    ac.timeout(10); // Windows reports a refused connection after about 2 s: a 2 s limit would be a race
     for (int i = 0; i < 3; ++i) { // with a leaked slot the second request would wait forever
         auto f = ac.get("/");
-        ASSERT_TRUE(get(f, 15).error == httpp::error_kind::connection);
+        { const auto response = get(f, 15); ASSERT_TRUE(response.error == httpp::error_kind::connection); }
     }
 }
 
@@ -354,5 +354,5 @@ UTEST(async_client_engine, send_with_a_callback_respects_the_connection_cap) {
     ac.send("POST", "/echo", {}, "cb-body", "text/plain", [&](httpp::response r) { got.set_value(r.body); });
     auto fut = got.get_future();
     ASSERT_TRUE(fut.wait_for(10s) == std::future_status::ready);
-    ASSERT_TRUE(fut.get().find("body=cb-body") != std::string::npos);
+    { const auto got = fut.get(); ASSERT_TRUE(got.find("body=cb-body") != std::string::npos); }
 }

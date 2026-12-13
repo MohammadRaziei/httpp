@@ -61,7 +61,7 @@ UTEST(client_blocking, call_from_the_network_thread_fails_instead_of_deadlocking
     ASSERT_EQ(0, r.status);
     ASSERT_TRUE(r.error == httpp::error_kind::other);
     ASSERT_TRUE(r.error_message.find("network thread") != std::string::npos);
-    ASSERT_EQ(200, outer.get().status); // the engine itself is fine
+    { const auto got = outer.get(); ASSERT_EQ(200, got.status); } // the engine itself is fine
 }
 
 // The session is not a bottleneck any more: threads may share one client and calls run side by side.
@@ -126,7 +126,7 @@ UTEST(client_blocking, async_client_set_header_replaces_a_same_name_default) {
     cli.header("X-Test", "one").header("x-test", "two");
     auto f = cli.get("/echo");
     ASSERT_TRUE(f.wait_for(10s) == std::future_status::ready);
-    ASSERT_TRUE(has(f.get(), "x=two"));
+    { const auto got = f.get(); ASSERT_TRUE(has(got, "x=two")); }
 }
 
 UTEST(client_blocking, fetch_does_not_leave_the_client_in_a_bad_state) {

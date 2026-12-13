@@ -308,7 +308,7 @@ UTEST(async_pool, concurrent_requests_use_separate_connections_and_all_return_to
     async_http eng;
     std::vector<std::future<httpp::response>> fs;
     for (int i = 0; i < 6; ++i) fs.push_back(run(eng, job_for(srv.port(), true)));
-    for (auto& f : fs) { ASSERT_TRUE(f.wait_for(20s) == std::future_status::ready); ASSERT_EQ(200, f.get().status); }
+    for (auto& f : fs) { ASSERT_TRUE(f.wait_for(20s) == std::future_status::ready); const auto got = f.get(); ASSERT_EQ(200, got.status); }
     const int first = srv.connections.load();
     ASSERT_TRUE(first >= 1 && first <= 6);
     for (int i = 0; i < 6; ++i) ASSERT_EQ(200, run_now(eng, job_for(srv.port(), true)).status);
@@ -325,7 +325,7 @@ UTEST(async_pool, a_burst_larger_than_eight_keeps_all_its_connections_for_the_ne
         srv.hold_until_requests = round * burst; // all `burst` requests of this round must be in flight together
         std::vector<std::future<httpp::response>> fs;
         for (int i = 0; i < burst; ++i) fs.push_back(run(eng, job_for(srv.port(), true)));
-        for (auto& f : fs) { ASSERT_TRUE(f.wait_for(20s) == std::future_status::ready); ASSERT_EQ(200, f.get().status); }
+        for (auto& f : fs) { ASSERT_TRUE(f.wait_for(20s) == std::future_status::ready); const auto got = f.get(); ASSERT_EQ(200, got.status); }
         ASSERT_EQ(burst, srv.connections.load()); // round 2 found all of them in the pool: no new connection
     }
 }
@@ -475,7 +475,7 @@ UTEST(client_proxy_url, request_and_async_client_take_the_same_url) {
     ASSERT_EQ(200, r.status);
     httpp::async_client ac("http://origin.invalid:8080");
     ac.proxy(p);
-    ASSERT_EQ(200, ac.get("/x").get().status);
+    { const auto got = ac.get("/x").get(); ASSERT_EQ(200, got.status); }
 }
 
 // ------------------------------------------------------------------ SOCKS5 proxy (ADR-0068)
@@ -703,7 +703,7 @@ UTEST(client_proxy_url, direct_turns_the_proxy_off_like_an_empty_string) {
     httpp::async_client ac("http://origin.invalid:8080");
     ac.proxy(via);
     ac.proxy("direct://");
-    ASSERT_TRUE(ac.get("/x").get().status != 200);
+    { const auto got = ac.get("/x").get(); ASSERT_TRUE(got.status != 200); }
 }
 
 // Anything after the scheme, and the bare word, are not "no proxy": the proxy is refused and the old one stays.

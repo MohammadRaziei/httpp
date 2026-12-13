@@ -106,7 +106,7 @@ UTEST(client_encoding, deflate_means_zlib_but_raw_is_accepted_and_chains_are_und
     fixture f;
     for (const char* path : {"/zlib", "/raw", "/chain"}) {
         ASSERT_TRUE(httpp::request(f.rs.url(path)).run().body == text);
-        ASSERT_TRUE(httpp::request(f.rs.url(path)).run_async().get().body == text);
+        { const auto got = httpp::request(f.rs.url(path)).run_async().get(); ASSERT_TRUE(got.body == text); }
     }
 }
 

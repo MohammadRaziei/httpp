@@ -287,7 +287,7 @@ UTEST(async_https, on_trace_reports_resolve_connect_tls_and_send_in_order) {
     };
     auto f = run(eng, std::move(j));
     ASSERT_TRUE(ready(f));
-    ASSERT_EQ(200, f.get().status);
+    { const auto got = f.get(); ASSERT_EQ(200, got.status); }
     std::lock_guard<std::mutex> lk(mu);
     ASSERT_EQ(4u, steps.size());
     ASSERT_TRUE(steps[0].first == trace_step::resolved);
