@@ -578,7 +578,9 @@ UTEST(async_server, a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish
     c.send("GET / HTTP/1.1\r\nHost: t\r\n\r\n");
     ASSERT_TRUE(c.has("\r\n\r\n"));
     std::this_thread::sleep_for(500ms); // the client reads nothing: the first piece is stuck in the socket
-    ASSERT_EQ(2, calls->load());         // the first piece and one ahead, not the whole body
+    const int pieces_read = calls->load();
+    if (pieces_read != 2) std::fprintf(stderr, "pieces read while the client reads nothing: %d (expected 2)\n", pieces_read); // MSVC's ASSERT_EQ shows no values
+    ASSERT_EQ(2, pieces_read);           // the first piece and one ahead, not the whole body
     // Now read everything: the pieces arrive whole and in order.
     const std::size_t head = c.buf.find("\r\n\r\n") + 4;
     ASSERT_TRUE(c.read_until([&](const std::string& b) { return b.size() >= head + 4 * piece_size; }, 20000));

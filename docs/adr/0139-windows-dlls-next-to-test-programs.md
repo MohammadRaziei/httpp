@@ -1,6 +1,6 @@
 # ADR-0139: On Windows a test program gets the DLLs it needs copied next to it
 
-Status: written, not verified (no Windows machine was at hand; the next Windows run of CI is the check)
+Status: written, verified for the DLL part (the next Windows run of CI: the three utils tests, the consumer test and the Python suite passed; `test_httpp_cpp` still has findings, below)
 
 ## Context
 
@@ -40,6 +40,14 @@ None of this ran on Windows before ADR-0137 (ctest was skipped there), so these 
 - Not verified: if the next Windows run still times out, the cause was something else (for example a hang at start-up or at exit inside `httpp_utils`), and the first lines of the log of `utils_consumer` are what is needed.
 - `test_httpp_cpp` is the whole C++ suite and may also be slow on its own; if it runs into its limit without the DLL fault, its output shows how far it got.
 - The helper does nothing for a static build, which has no DLL (ADR-0138).
+
+## Findings of that run in `test_httpp_cpp` (Windows, 914 tests)
+
+- The DLL fault was the cause of the timeouts: the program now starts. Then it died with 0xC0000409 (a "fast fail": `std::terminate`, `abort()` or the C runtime's invalid-parameter handler) in a test the log does not name, because its output
+  was buffered and cut in the middle of a line. `tests/utest/utest_main.cxx` now writes unbuffered and says on stderr which of the three it was, so the next run names the test and the reason.
+- `async_server.a_stream_reads_one_piece_ahead_of_a_write_that_cannot_finish_and_no_further` failed at its `ASSERT_EQ(2, calls)`; MSVC's `ASSERT_EQ` prints no values, so the test now prints the number it saw. Whether Windows buffers more of
+  a 24 MiB write than the test assumes, or the engine reads further ahead there, is not known yet.
+- `client_socks5.set_proxy_takes_a_socks_url_and_refuses_what_it_cannot_speak` passes but takes 60 s on Windows (17 ms elsewhere): something in it waits for a timeout. Not looked at yet.
 
 ## Related
 
