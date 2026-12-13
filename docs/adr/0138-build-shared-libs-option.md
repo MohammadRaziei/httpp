@@ -1,6 +1,6 @@
 # ADR-0138: `HTTPP_BUILD_SHARED_LIBS`: httpp_utils and httpp_core as static archives, for a process with one module
 
-Status: written, not verified (nothing was configured or built; the first run is CI)
+Status: written, verified on Linux (the CI run of 2026-12-12 was green, the static ASan leg included; reported by the author)
 
 ## Context
 
@@ -30,7 +30,7 @@ so the report is a false positive; the only handle on it was a suppression by na
 
 ## Consequences
 
-- **Not verified.** Neither configure nor build was run, on any platform. Things most likely to need a fix at the first run: a source that relies on a symbol being exported from a DLL (Windows only, and only
+- **Verified on Linux only**, by the CI run named in the status. Windows and macOS never build with the option OFF. At the first run these were the things most likely to need a fix, and none did: a source that relies on a symbol being exported from a DLL (Windows only, and only
   with the option OFF), a static link order or a missing transitive library (`httpp_core` has PRIVATE dependencies: `httpp_llhttp`, mbedtls, `ws2_32` ..., which a static consumer inherits as link-only
   dependencies), and `install(TARGETS ...)` on archives (the rule is generic and was not changed).
 - The static leg removes the `__tag` report only if no second module registers it. In the configuration of the job `urlparser` is itself static (`URLPARSER_SHARED` defaults to the scikit-build flag), so the

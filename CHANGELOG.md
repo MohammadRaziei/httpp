@@ -15,8 +15,7 @@ such changes are listed under **Changed**).
 ### Changed
 
 - **CI runs the tests on every platform it builds on, and under sanitizers (ADR-0137).** The C++ and Python suites now run on Windows and on Linux Arm too (Windows only built before), every wheel runs
-  the Python suite again (an `import httpp` check had replaced it since 2026-12-03), and the C++ suite runs under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer. Not run yet:
-  the first results come from CI.
+  the Python suite again (an `import httpp` check had replaced it since 2026-12-03), and the C++ suite runs under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
 
 ## [0.11.1] - 2026-12-12
 

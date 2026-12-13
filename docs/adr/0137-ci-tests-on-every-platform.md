@@ -1,6 +1,6 @@
 # ADR-0137: CI runs the tests on every platform it builds on, and the C++ suite under sanitizers
 
-Status: written, not verified (the first run is CI; see Consequences)
+Status: written, verified (the CI run of 2026-12-12 was green after the fixes listed under Consequences; reported by the author, the logs were not seen in full)
 
 ## Context
 
