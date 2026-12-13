@@ -1697,7 +1697,7 @@ def test_curl_G_moves_the_data_into_the_query_string(httpp_exe, probe_app):
 
 
 def test_curl_data_urlencode_encodes_the_content_and_joins_in_order(httpp_exe, probe_app, tmp_path):
-    (tmp_path / "note.txt").write_text("line1\nline2")
+    (tmp_path / "note.txt").write_bytes(b"line1\nline2")  # bytes: write_text() would turn the newline into CR LF on Windows, and the file is sent as it is
     with running(probe_app) as url:
         def body(*args):
             r = run(httpp_exe, "curl", f"{url}/probe", *args)
