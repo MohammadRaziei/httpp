@@ -778,7 +778,7 @@ httpp is **alpha**: the API can still change between minor versions. Current lim
   On any other platform pip builds from the source distribution, which needs CMake and Cython.
 - cpp-httplib is no longer used: the server, the client (blocking and async) and downloads all run on our own
   engines (Asio + llhttp + mbedTLS).
-- `httpp curl` is a subset of curl (no `-G`, `-b`, `-C`, `-r`, `--http2`); there is no libcurl-style C API.
+- `httpp curl` is a subset of curl (no `-C`, no `--http2`); there is no libcurl-style C API.
 - `--workers` is Linux only.
 
 Issues and pull requests are welcome.

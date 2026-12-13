@@ -4,6 +4,7 @@
 # 1. A consumer of httpp::utils only.
 add_executable(utils_consumer utils_consumer.cpp)
 target_link_libraries(utils_consumer PRIVATE httpp::utils)
+httpp_copy_runtime_dlls(utils_consumer)
 add_test(NAME utils_consumer COMMAND utils_consumer)
 
 # 2. NEEDED entries (readelf -d on Linux, otool -L on macOS): libhttpp_utils must not depend on core, urlparser or mbedtls, and the
@@ -25,10 +26,16 @@ set_target_properties(utils_registry_probe PROPERTIES CXX_VISIBILITY_PRESET hidd
 
 add_executable(utils_one_registry one_registry.cpp)
 target_link_libraries(utils_one_registry PRIVATE httpp::utils utils_registry_probe)
+httpp_copy_runtime_dlls(utils_one_registry)
 add_test(NAME utils_one_registry COMMAND utils_one_registry)
 
 
 # 4. The inline fast path and the lazy macros (ADR-0011): HTTPP_LOG, HTTPP_LOGF, logger::enabled().
 add_executable(utils_fast_path fast_path.cpp)
 target_link_libraries(utils_fast_path PRIVATE httpp::utils)
+httpp_copy_runtime_dlls(utils_fast_path)
 add_test(NAME utils_fast_path COMMAND utils_fast_path)
+
+# Each of these runs in well under a second. A program that cannot start (a missing DLL on Windows) must fail in two minutes, not in the
+# fifteen the whole-suite limit of CI allows.
+set_tests_properties(utils_consumer utils_one_registry utils_fast_path PROPERTIES TIMEOUT 120)

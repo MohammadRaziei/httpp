@@ -14,6 +14,7 @@ target_include_directories(test_httpp_cpp PRIVATE
 # The tests only ever use httpp::client/httpp::server (the public API,
 # already compiled into httpp_core); no third-party include path is needed.
 target_link_libraries(test_httpp_cpp PRIVATE httpp::core)
+httpp_copy_runtime_dlls(test_httpp_cpp)  # Windows: the DLLs next to the program (ADR-0139)
 target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_SWAGGER_UI_DIR="${PROJECT_SOURCE_DIR}/src/third_party/swagger-ui")
 target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_EXPECT_EMBED_GZIP=$<BOOL:${HTTPP_EMBED_COMPRESS}>)
 

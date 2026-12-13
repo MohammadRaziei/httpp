@@ -101,6 +101,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0136](0136-constant-routes.md) | `server::get_const` and `Server.get_const`: a GET route whose answer is kept in C++, no Python call per request | written, partly verified |
 | [0137](0137-ci-tests-on-every-platform.md) | CI runs the C++ and Python suites on Linux (x86_64 and Arm), macOS and Windows, every wheel runs pytest, and the C++ suite runs under ASan/UBSan and TSan | written, verified |
 | [0138](0138-build-shared-libs-option.md) | `HTTPP_BUILD_SHARED_LIBS` (default ON): `httpp_utils` and `httpp_core` as static archives for a process with one module; refused with the Python bindings; a static ASan leg in CI | written, verified on Linux |
+| [0139](0139-windows-dlls-next-to-test-programs.md) | On Windows a test program gets the DLLs it needs copied next to it (`httpp_copy_runtime_dlls`); the consumer test builds one configuration to one place | written, not verified |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -111,7 +112,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0139** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0140** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

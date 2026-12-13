@@ -50,6 +50,7 @@ file(GLOB HTTPP_CORE_SOURCES ${PROJECT_SOURCE_DIR}/src/core/*.cpp)
 # files become a generated header (cmake/EmbedFile.cmake), so /docs needs no data files at run time. They are stored gzip-compressed
 # (COMPRESS, ADR-0031; -DHTTPP_EMBED_COMPRESS=OFF stores them as they are).
 include(EmbedFile)
+include(CopyRuntimeDlls)
 set(HTTPP_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(HTTPP_SWAGGER_UI_DIR ${PROJECT_SOURCE_DIR}/src/third_party/swagger-ui)
 embed_files(
