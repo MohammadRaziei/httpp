@@ -51,6 +51,9 @@ UTEST(httpp_proxy, http_and_https_targets_read_their_own_variable) {
 }
 
 UTEST(httpp_proxy, uppercase_HTTP_PROXY_is_ignored_like_curl_but_HTTPS_PROXY_is_read) {
+#ifdef _WIN32
+    return; // Windows has one variable for HTTP_PROXY and http_proxy: there is no other spelling to ignore or to put second (as in tests/python/test_proxy.py)
+#endif
     clean_environment env;
     set_env("HTTP_PROXY", "http://127.0.0.1:1111"); // httpoxy: a CGI server turns the Proxy header into this variable
     set_env("HTTPS_PROXY", "http://127.0.0.1:2222");
@@ -147,6 +150,9 @@ UTEST(httpp_proxy, no_proxy_takes_addresses_and_ipv4_cidr_ranges) {
 }
 
 UTEST(httpp_proxy, lowercase_no_proxy_is_read_before_uppercase) {
+#ifdef _WIN32
+    return; // Windows has one variable for NO_PROXY and no_proxy: there is no other spelling to ignore or to put second (as in tests/python/test_proxy.py)
+#endif
     clean_environment env;
     set_env("http_proxy", "http://127.0.0.1:1111");
     set_env("no_proxy", "a.test");

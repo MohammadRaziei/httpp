@@ -58,6 +58,9 @@ None of this ran on Windows before ADR-0137 (ctest was skipped there), so these 
   the error is ACCESS_DENIED or SHARING_VIOLATION (NOT_FOUND is not tried again). The test catches in its threads and counts what threw. The terminate handler of `utest_main.cxx` did not speak here because MSVC keeps that handler per thread; the
   SIGABRT line was what showed.
 
+- `httpp_proxy.uppercase_HTTP_PROXY_is_ignored_like_curl_but_HTTPS_PROXY_is_read` and `httpp_proxy.lowercase_no_proxy_is_read_before_uppercase` failed only on Windows: its environment variable names are not case sensitive, so
+  `HTTP_PROXY` and `http_proxy` are one variable and there is no second spelling to ignore or to read first. The Python tests of the same rules were already skipped there for that reason; the two C++ tests now return early on Windows too.
+
 ## Related
 
 ADR-0137 (CI runs the tests on every platform), ADR-0138 (`HTTPP_BUILD_SHARED_LIBS`), ADR-0086 (httpp_utils).
