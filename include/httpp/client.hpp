@@ -69,7 +69,8 @@ struct response {
     // Client side only: the file save_to() or save_in() wrote the body to, as that call was given it (with save_in(), the
     // folder joined with the name chosen). "" when no file was opened: nothing was asked, the answer was refused by
     // on_head(), or the request failed before a final head. After a failure in the middle of the body it names the
-    // partly written file, as curl leaves it (ADR-0097).
+    // partly written file, as curl leaves it (ADR-0097). It is written the way httpp::path::str() writes a path, with '/' as
+    // the separator on Windows too (the Python Response gives the native form back); the same goes for the path in a file error message.
     std::string saved_as;
 
     // --- Server side only (what a route handler fills in) ---

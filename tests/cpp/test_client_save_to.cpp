@@ -32,6 +32,9 @@ struct scratch_dir {
         fs::remove_all(dir, ec);
     }
     std::string at(const std::string& name) const { return (dir / name).string(); }
+    // The library shows a path the way httpp::path::str() does: '/' as the separator, on Windows too (the Python Response
+    // converts it back to the native form). `fs::path::string()` is native, so a comparison goes through this.
+    static std::string shown(const std::string& native) { return fs::path(native).generic_string(); }
 };
 
 std::string slurp(const std::string& path) {
@@ -70,7 +73,7 @@ UTEST(httpp_client_save_to, the_body_goes_to_the_file_and_not_into_the_response)
     ASSERT_TRUE(res.body.empty());
     ASSERT_STREQ("hello file", slurp(tmp.at("a.txt")).c_str());
     ASSERT_EQ(static_cast<std::size_t>(10), res.bytes_received);
-    ASSERT_STREQ(tmp.at("a.txt").c_str(), res.saved_as.c_str());
+    ASSERT_STREQ(scratch_dir::shown(tmp.at("a.txt")).c_str(), res.saved_as.c_str());
 }
 
 UTEST(httpp_client_save_to, an_error_page_is_an_answer_and_is_written_like_curl_does) {
@@ -150,7 +153,7 @@ UTEST(httpp_client_save_to, a_path_that_cannot_be_opened_is_a_file_error_with_th
     scratch_dir tmp; // a folder is no file
     httpp::response res = httpp::request(ls.url("/hello")).save_to(tmp.dir.string()).run();
     ASSERT_TRUE(res.error == httpp::error_kind::file);
-    ASSERT_NE(std::string::npos, res.error_message.find(tmp.dir.string()));
+    ASSERT_NE(std::string::npos, res.error_message.find(scratch_dir::shown(tmp.dir.string())));
 }
 
 UTEST(httpp_client_save_to, include_head_puts_the_status_and_headers_in_front_of_the_body) {
@@ -181,7 +184,7 @@ UTEST(httpp_client_save_to, save_in_names_the_file_after_the_answer) {
     httpp::response res = httpp::request(ls.url("/named")).save_in(tmp.dir.string()).run();
     ASSERT_TRUE(res.ok());
     ASSERT_STREQ("named body", slurp(tmp.at("named.txt")).c_str());
-    ASSERT_STREQ(tmp.at("named.txt").c_str(), res.saved_as.c_str());
+    ASSERT_STREQ(scratch_dir::shown(tmp.at("named.txt")).c_str(), res.saved_as.c_str());
 }
 
 UTEST(httpp_client_save_to, save_in_falls_back_to_the_name_in_the_url) {
@@ -257,5 +260,5 @@ UTEST(httpp_client_save_to, run_async_saves_too) {
     httpp::response res = httpp::request(ls.url("/hello")).save_to(tmp.at("as.txt")).run_async().get();
     ASSERT_TRUE(res.ok());
     ASSERT_STREQ("hello file", slurp(tmp.at("as.txt")).c_str());
-    ASSERT_STREQ(tmp.at("as.txt").c_str(), res.saved_as.c_str());
+    ASSERT_STREQ(scratch_dir::shown(tmp.at("as.txt")).c_str(), res.saved_as.c_str());
 }

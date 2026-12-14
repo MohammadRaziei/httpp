@@ -132,7 +132,9 @@ UTEST(httpp_file_browser, lists_the_root_folders_first_and_hides_dotfiles_and_li
     EXPECT_FALSE(contains(r.body, ".hidden"));
     EXPECT_FALSE(contains(r.body, "link_out"));
     EXPECT_FALSE(contains(r.body, "dir_out"));
+#ifndef _WIN32 // the tree makes no symbolic links on Windows (they need a privilege)
     EXPECT_TRUE(contains(r.body, "\"name\":\"link_in\"")); // a link that stays inside is fine
+#endif
     EXPECT_LT(r.body.find("\"name\":\"sub\""), r.body.find("\"name\":\"a.txt\"")); // folders come first
     auto sub = httpp::client::fetch(srv.url("/files/api/list?path=sub"));
     ASSERT_EQ(200, sub.status);
@@ -244,7 +246,7 @@ UTEST(httpp_file_browser, a_name_that_is_not_utf8_is_left_out_of_the_json) {
 UTEST(httpp_file_browser, a_unicode_name_is_listed_and_downloads_with_filename_star) {
     tree t;
     const std::string name = "caf\xc3\xa9.txt"; // café.txt
-    write_file(t.root / name, "bean");
+    write_file(t.root / fs::u8path(name), "bean"); // name is UTF-8; fs::path(std::string) would read it in the ANSI code page on Windows
     local_server srv([&](httpp::server& s) { httpp::file_browser(t.root.string()).mount(s, "/files"); });
     auto list = httpp::client::fetch(srv.url("/files/api/list"));
     EXPECT_TRUE(contains(list.body, "\"name\":\"" + name + "\""));
