@@ -1,4 +1,6 @@
 // httpp::path (ADR-0054): the pathlib-shaped path the public API takes.
+#include <cstdio>
+#include <exception>
 #include "utest/utest.h"
 #include "httpp/utils.hpp"
 #include "httpp/path.hpp"
@@ -489,14 +491,19 @@ UTEST(path, a_reader_sees_only_whole_texts_while_writers_replace_the_file) {
     const std::string a(200000, 'a'), b(300000, 'b');
     f.write_text_atomic(a);
     std::atomic<bool> stop{false};
-    std::atomic<int> torn{0}, reads{0};
-    std::thread w1([&] { while (!stop) f.write_text_atomic(a); });
-    std::thread w2([&] { while (!stop) f.write_text_atomic(b); });
+    std::atomic<int> torn{0}, reads{0}, failures{0};
+    // An exception must never leave a thread: it would end the whole test program. It is counted and checked below.
+    std::thread w1([&] { while (!stop) { try { f.write_text_atomic(a); } catch (const std::exception&) { ++failures; } } });
+    std::thread w2([&] { while (!stop) { try { f.write_text_atomic(b); } catch (const std::exception&) { ++failures; } } });
     std::thread r([&] {
         while (!stop) {
-            const std::string got = f.read_text();
-            ++reads;
-            if (got != a && got != b) ++torn;
+            try {
+                const std::string got = f.read_text();
+                ++reads;
+                if (got != a && got != b) ++torn;
+            } catch (const std::exception&) {
+                ++failures;
+            }
         }
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -506,6 +513,9 @@ UTEST(path, a_reader_sees_only_whole_texts_while_writers_replace_the_file) {
     r.join();
     ASSERT_TRUE(reads > 0);
     ASSERT_EQ(0, torn.load());
+    const int failed = failures.load();
+    if (failed != 0) std::fprintf(stderr, "reads and writes that threw while the file was being replaced: %d\n", failed); // MSVC's ASSERT_EQ shows no values
+    ASSERT_EQ(0, failed);
     ASSERT_EQ(0, leftovers(d, "shared.txt"));
     f.unlink();
 }

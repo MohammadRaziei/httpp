@@ -285,9 +285,17 @@ long long path::size() const {
 // read every few milliseconds and its owner deletes is the case that matters (file_lock). CreateFileW with all three sharing modes lets the
 // reader be there without being in the way. The result is the same as the portable code below, byte for byte.
 std::string path::read_text(std::size_t start, std::size_t end) const {
-    HANDLE file = CreateFileW(native().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); // a folder is refused here, as ifstream refuses it
-    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot read " + text_);
+    // A file that another thread is replacing at this moment is "delete pending" for a short while, and opening it is refused with
+    // ACCESS_DENIED or SHARING_VIOLATION. Those two are tried again a few times; a file that is not there (NOT_FOUND) is not.
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int attempt = 0;; ++attempt) {
+        file = CreateFileW(native().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); // a folder is refused here, as ifstream refuses it
+        if (file != INVALID_HANDLE_VALUE) break;
+        const DWORD error = GetLastError();
+        if (attempt >= 10 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)) throw std::runtime_error("cannot read " + text_);
+        Sleep(1);
+    }
     struct closer { HANDLE h; ~closer() { CloseHandle(h); } } guard{file};
     if (end <= start) return std::string(); // (0, npos) is the whole file, so it does not come here
     if (start != 0) {
@@ -343,7 +351,16 @@ void path::write_text_atomic(const std::string& data) const {
         tmp.unlink();  // a failed write may have left a partial file
         throw;
     }
-    if (!tmp.rename(*this)) {
+    bool replaced = tmp.rename(*this);
+#ifdef _WIN32
+    // Two writers replacing one file, or a reader opening it at that moment, make the replace fail for an instant (ACCESS_DENIED
+    // while the old file is delete pending). Nothing is wrong with the file, so it is tried again a few times (ADR-0139).
+    for (int attempt = 0; !replaced && attempt < 20; ++attempt) {
+        Sleep(1);
+        replaced = tmp.rename(*this);
+    }
+#endif
+    if (!replaced) {
         tmp.unlink();
         throw std::runtime_error("cannot replace " + text_);
     }

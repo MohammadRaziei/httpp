@@ -53,6 +53,11 @@ None of this ran on Windows before ADR-0137 (ctest was skipped there), so these 
 - `client_socks5.set_proxy_takes_a_socks_url_and_refuses_what_it_cannot_speak` passes but takes 60 s on Windows (17 ms elsewhere): something in it waits for a timeout, probably the destruction of the socks test server while the engine still pools its
   tunnel. Not looked at yet.
 
+- `path.a_reader_sees_only_whole_texts_while_writers_replace_the_file` ended the program with `abort()`: on Windows an exception escaped one of its three threads. Replacing a file that another thread is replacing or opening fails for an instant
+  with ACCESS_DENIED (the old file is delete pending), for the rename and for opening the file to read it. `path::write_text_atomic` now tries the replace again up to 20 times, and the Windows `path::read_text` tries the open again up to 10 times when
+  the error is ACCESS_DENIED or SHARING_VIOLATION (NOT_FOUND is not tried again). The test catches in its threads and counts what threw. The terminate handler of `utest_main.cxx` did not speak here because MSVC keeps that handler per thread; the
+  SIGABRT line was what showed.
+
 ## Related
 
 ADR-0137 (CI runs the tests on every platform), ADR-0138 (`HTTPP_BUILD_SHARED_LIBS`), ADR-0086 (httpp_utils).
