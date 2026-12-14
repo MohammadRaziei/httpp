@@ -679,16 +679,18 @@ UTEST(log, debug_level_shows_connection_level_detail) {
 
 UTEST(log, a_file_name_is_utf8_and_a_missing_directory_is_reported) {
     log_guard g;
-    const std::string path = tmp("httpp_test_log_\xD9\x84\xD9\x88\xD8\xAC.txt").str(); // a Persian word, in UTF-8
-    std::remove(path.c_str());
-    ASSERT_TRUE(httpp::set_log_file(path));
+    // A Persian word, in UTF-8. The file is read and removed through httpp::path: std::ifstream(const char*) and std::remove take
+    // the ANSI code page on Windows and would not find a file the library made under its UTF-8 name.
+    const httpp::path file = tmp("httpp_test_log_\xD9\x84\xD9\x88\xD8\xAC.txt");
+    file.unlink();
+    ASSERT_TRUE(httpp::set_log_file(file));
     httpp::set_log_level(httpp::logging::level::warning);
     trigger_warning();
     httpp::set_log_file("");
-    std::ifstream in(path);
+    std::fstream in = file.open(std::ios::in);
     ASSERT_TRUE(in.good());
     in.close();
-    std::remove(path.c_str());
+    file.unlink();
     ASSERT_FALSE(httpp::set_log_file("no_such_directory_for_httpp/log.txt"));
 }
 
