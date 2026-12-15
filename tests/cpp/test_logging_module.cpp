@@ -13,6 +13,7 @@
 #include "utest/utest.h"
 #include "httpp/logging.hpp"
 #include "httpp/client.hpp"
+#include "conftest.hpp"
 #include "local_server.hpp"
 
 // httpp::logging: levels, the logger tree, handlers, the formatter. Every test uses its own logger names
@@ -612,13 +613,7 @@ struct captured {
     }
 };
 
-// Restores the defaults when a test ends, so tests do not leak logging state into each other.
-struct log_guard {
-    ~log_guard() {
-        httpp::set_log_callback({});
-        httpp::set_log_level(httpp::logging::level::warning);
-    }
-};
+using testing::log_guard; // restores the log defaults when a test ends (conftest.hpp)
 
 void install(captured& c) {
     httpp::set_log_callback([&c](httpp::logging::level l, const std::string& where, const std::string& msg) {
