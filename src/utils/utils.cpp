@@ -45,7 +45,12 @@ std::mutex& environment_lock() {
 
 // ---- Windows: the CRT's wide environment (getenv() reads the same copy that _wputenv_s() writes) ------------------
 
+// A name that cannot be a variable: empty, or with '=' (setenv() answers EINVAL for both on POSIX; _wputenv_s() takes a name with '=' and
+// makes a variable nobody can read back). Refused here, so the answer is the same on every system.
+bool bad_name(const std::string& name) { return name.empty() || name.find('=') != std::string::npos; }
+
 std::optional<std::string> get(const std::string& name) {
+    if (bad_name(name)) return std::nullopt;
     const std::wstring wide_name = detail::widen(name);
     std::lock_guard<std::mutex> hold(environment_lock());
     std::size_t needed = 0; // with the terminating null; 0 when the variable is not set
@@ -57,6 +62,7 @@ std::optional<std::string> get(const std::string& name) {
 }
 
 bool set(const std::string& name, const std::string& value) {
+    if (bad_name(name)) return false;
     const std::wstring wide_name = detail::widen(name);
     const std::wstring wide_value = detail::widen(value);
     std::lock_guard<std::mutex> hold(environment_lock());

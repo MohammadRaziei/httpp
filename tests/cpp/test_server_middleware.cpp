@@ -321,6 +321,7 @@ UTEST(httpp_forwarded_headers, the_client_is_the_first_address_from_the_right_th
     ASSERT_STREQ("203.0.113.9|http|internal:8000", who(srv.port, "X-Forwarded-For: 1.1.1.1, 203.0.113.9, 10.1.2.3, fd00::5\r\n").c_str());
     ASSERT_STREQ("10.1.2.3|http|internal:8000", who(srv.port, "X-Forwarded-For: 10.1.2.3, 10.9.9.9\r\n").c_str()); // all trusted: the leftmost
     ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: not-an-address\r\n").c_str());       // ignored
+    ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: 1.2.3\r\n").c_str());                // ignored, on Windows too
 }
 
 UTEST(httpp_forwarded_headers, a_connection_that_is_not_trusted_is_left_alone) {
@@ -334,7 +335,7 @@ UTEST(httpp_forwarded_headers, a_connection_that_is_not_trusted_is_left_alone) {
 
 UTEST(httpp_forwarded_headers, bad_entries_are_refused_and_change_nothing) {
     httpp::forwarded_headers f;
-    for (const char* bad : {"localhost", "10.0.0.0/33", "10.0.0.0/", "::1/129", "10.0.0.0/x", "", "1.2.3"})
+    for (const char* bad : {"localhost", "10.0.0.0/33", "10.0.0.0/", "::1/129", "10.0.0.0/x", "", "1.2.3", "1", "1.2", "01.2.3.4", "0x7f.0.0.1", "1.2.3.4.5", "256.1.1.1", "1.2.3."})
         ASSERT_TRUE(rejects([&] { f.trusted_proxies({bad}); }));
     f.trusted_proxies({"192.168.0.0/16", "2001:db8::/32", "::1", "127.0.0.1/32"}).trust_forwarded_host(true);
     httpp::server s;

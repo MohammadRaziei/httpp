@@ -17,6 +17,12 @@ such changes are listed under **Changed**).
 - **CI runs the tests on every platform it builds on, and under sanitizers (ADR-0137).** The C++ and Python suites now run on Windows and on Linux Arm too (Windows only built before), every wheel runs
   the Python suite again (an `import httpp` check had replaced it since 2026-12-03), and the C++ suite runs under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
 
+### Fixed
+
+- **Windows answered differently from Linux and macOS in two places.** `forwarded_headers` took a shorthand IPv4 text such as `1.2.3`, `1` or `01.2.3.4` as an address (in `trusted_proxies` and in `X-Forwarded-For`, because
+  Windows parses it with `WSAStringToAddress`); only four decimal parts are an address now, everywhere. `env::set` took a name with `=` and made a variable that `get` could not find; like on POSIX, such a name (and an empty one) is refused by
+  `set` and `unset`, and `get` finds nothing for it.
+
 ## [0.11.1] - 2026-12-12
 
 ### Changed
