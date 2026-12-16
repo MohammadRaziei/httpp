@@ -7,6 +7,8 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-16
+
 ### Added
 
 - **`HTTPP_WITH_TLS` (CMake, default ON; ADR-0140).** OFF builds httpp without Mbed TLS: no generator step, no `jsonschema`/`jinja2` needed at configure time, a smaller library. https and `server::tls()` then report
@@ -742,7 +744,8 @@ First release.
 - Single umbrella header `include/httpp.h` that carries the version, and `version.py` for tagging and releases.
 - CMake and wheels workflows in CI.
 
-[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/MohammadRaziei/httpp/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/MohammadRaziei/httpp/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/MohammadRaziei/httpp/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/MohammadRaziei/httpp/compare/v0.10.0...v0.10.1

@@ -39,7 +39,7 @@
 
 #define HTTPP_VERSION_MAJOR 0
 #define HTTPP_VERSION_MINOR 11
-#define HTTPP_VERSION_PATCH 1
+#define HTTPP_VERSION_PATCH 2
 
 /*==============================================================================
  * MARK: - Public API
