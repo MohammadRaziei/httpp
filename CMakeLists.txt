@@ -22,6 +22,10 @@ include(Optimize)
 # Project options
 option(HTTPP_BUILD_TESTS "Build tests" ${PROJECT_IS_TOP_LEVEL})
 option(HTTPP_BUILD_PYTHON "Build Python bindings" ${PROJECT_IS_TOP_LEVEL})
+# TLS (https and wss, client and server) comes from Mbed TLS, a submodule that is generated (Python) and compiled with the rest. OFF leaves it out: no Mbed TLS,
+# no generator step, a smaller library. https and server::tls() then fail with a message that says why (src/core/tls_session_off.cpp, ADR-0140). The wheels
+# and the SDK keep the default.
+option(HTTPP_WITH_TLS "Build with TLS (https, wss) over Mbed TLS (OFF: https and server::tls() report that the build has no TLS, ADR-0140)" ON)
 # httpp_utils and httpp_core are shared libraries. OFF builds them as static archives, for a program that is the only module of its process
 # (the sanitizer jobs of CI, an application that links httpp into its own executable). It is refused with the Python bindings: each extension
 # module would carry its own copy, and the logger registry must exist once per process (ADR-0086, ADR-0138).
@@ -45,6 +49,12 @@ set(HTTPP_SOURCE_DIR ${PROJECT_SOURCE_DIR})
 # hidden visibility so it never leaks into the httpp .so/.a's public
 # symbols.
 file(GLOB HTTPP_CORE_SOURCES ${PROJECT_SOURCE_DIR}/src/core/*.cpp)
+# TLS is one translation unit behind an internal interface (internal/tls_session.hpp): the Mbed TLS one, or the one that refuses everything.
+if(HTTPP_WITH_TLS)
+    list(FILTER HTTPP_CORE_SOURCES EXCLUDE REGEX "/tls_session_off\\.cpp$")
+else()
+    list(FILTER HTTPP_CORE_SOURCES EXCLUDE REGEX "/(tls_session|mbedtls_threading)\\.cpp$")
+endif()
 
 # Swagger UI (vendored in src/third_party/swagger-ui) is compiled into the library: at CONFIGURE time its three
 # files become a generated header (cmake/EmbedFile.cmake), so /docs needs no data files at run time. They are stored gzip-compressed
@@ -84,62 +94,64 @@ set(URLPARSER_PSL OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_subdirectory(${PROJECT_SOURCE_DIR}/src/third_party/liburlparser)
 
-# mbedtls (TLS support for HTTPS: src/core/tls_session.cpp).
-set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
-set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
-set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
-# mbedtls's codegen'd sources (library/error.c,
-# tf-psa-crypto/core/psa_crypto_driver_wrappers_no_static.c, etc.) must
-# exist on disk before add_subdirectory() below runs. mbedtls generates
-# them itself via its own GEN_FILES option on Linux/macOS, but defaults
-# GEN_FILES OFF on any Windows host (assuming a release tarball with these
-# files already bundled). We build mbedtls from a git submodule, which
-# never has them on any platform, so we generate them ourselves here,
-# unconditionally, using mbedtls's own official scripts - the approach
-# mbedtls's maintainers recommend: https://github.com/Mbed-TLS/mbedtls/issues/10678.
-# Requires Python 3 and Perl on PATH (both are already required to build
-# mbedtls from a git checkout, per its own documentation).
-set(_httpp_mbedtls_dir ${PROJECT_SOURCE_DIR}/src/third_party/mbedtls)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} framework/scripts/make_generated_files.py
-    WORKING_DIRECTORY ${_httpp_mbedtls_dir}/tf-psa-crypto
-    RESULT_VARIABLE _httpp_mbedtls_gen_result
-)
-if(NOT _httpp_mbedtls_gen_result EQUAL 0)
-    message(FATAL_ERROR "Failed to generate tf-psa-crypto sources (exit ${_httpp_mbedtls_gen_result})")
+if(HTTPP_WITH_TLS)
+    # mbedtls (TLS support for HTTPS: src/core/tls_session.cpp).
+    set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+    set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+    set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+    # mbedtls's codegen'd sources (library/error.c,
+    # tf-psa-crypto/core/psa_crypto_driver_wrappers_no_static.c, etc.) must
+    # exist on disk before add_subdirectory() below runs. mbedtls generates
+    # them itself via its own GEN_FILES option on Linux/macOS, but defaults
+    # GEN_FILES OFF on any Windows host (assuming a release tarball with these
+    # files already bundled). We build mbedtls from a git submodule, which
+    # never has them on any platform, so we generate them ourselves here,
+    # unconditionally, using mbedtls's own official scripts - the approach
+    # mbedtls's maintainers recommend: https://github.com/Mbed-TLS/mbedtls/issues/10678.
+    # Requires Python 3 and Perl on PATH (both are already required to build
+    # mbedtls from a git checkout, per its own documentation).
+    set(_httpp_mbedtls_dir ${PROJECT_SOURCE_DIR}/src/third_party/mbedtls)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} framework/scripts/make_generated_files.py
+        WORKING_DIRECTORY ${_httpp_mbedtls_dir}/tf-psa-crypto
+        RESULT_VARIABLE _httpp_mbedtls_gen_result
+    )
+    if(NOT _httpp_mbedtls_gen_result EQUAL 0)
+        message(FATAL_ERROR "Failed to generate tf-psa-crypto sources (exit ${_httpp_mbedtls_gen_result})")
+    endif()
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} scripts/make_generated_files.py
+        WORKING_DIRECTORY ${_httpp_mbedtls_dir}
+        RESULT_VARIABLE _httpp_mbedtls_gen_result
+    )
+    if(NOT _httpp_mbedtls_gen_result EQUAL 0)
+        message(FATAL_ERROR "Failed to generate mbedtls sources (exit ${_httpp_mbedtls_gen_result})")
+    endif()
+    # mbedtls's own install() rules are unconditional unless this is forced ON
+    # (its "am I a subproject" auto-detection doesn't reliably suppress them);
+    # httpp links it in statically and never re-exports its headers/libs, so
+    # nothing from mbedtls itself belongs in the installed wheel.
+    set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
+    # Thread safety of Mbed TLS: its process-wide state (PSA random generator, key slots) is only locked when the
+    # threading layer is enabled, and httpp does TLS on many threads. See cmake/httpp_mbedtls_config.h.
+    option(HTTPP_MBEDTLS_THREADING_ALT "Use the alt threading layer (always on for Windows) instead of pthread" OFF)
+    if(HTTPP_MBEDTLS_THREADING_ALT)
+        add_compile_definitions(HTTPP_MBEDTLS_THREADING_ALT)
+    endif()
+    set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${PROJECT_SOURCE_DIR}/cmake/httpp_mbedtls_config.h CACHE FILEPATH "" FORCE)
+    find_package(Threads REQUIRED)
+    set(LINK_WITH_PTHREAD ON CACHE BOOL "" FORCE)
+    # threading_alt.h (the alt layer's types) must be found by every Mbed TLS source (it builds several object libraries
+    # that do not see each other's include paths) and by everything that includes its headers: a directory-level include
+    # path, inherited by the subdirectories added below, reaches all of them.
+    if(WIN32 OR HTTPP_MBEDTLS_THREADING_ALT)
+        include_directories(${PROJECT_SOURCE_DIR}/src/core/mbedtls_alt)
+    endif()
+    add_subdirectory(${PROJECT_SOURCE_DIR}/src/third_party/mbedtls)
 endif()
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} scripts/make_generated_files.py
-    WORKING_DIRECTORY ${_httpp_mbedtls_dir}
-    RESULT_VARIABLE _httpp_mbedtls_gen_result
-)
-if(NOT _httpp_mbedtls_gen_result EQUAL 0)
-    message(FATAL_ERROR "Failed to generate mbedtls sources (exit ${_httpp_mbedtls_gen_result})")
-endif()
-# mbedtls's own install() rules are unconditional unless this is forced ON
-# (its "am I a subproject" auto-detection doesn't reliably suppress them);
-# httpp links it in statically and never re-exports its headers/libs, so
-# nothing from mbedtls itself belongs in the installed wheel.
-set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
-# Thread safety of Mbed TLS: its process-wide state (PSA random generator, key slots) is only locked when the
-# threading layer is enabled, and httpp does TLS on many threads. See cmake/httpp_mbedtls_config.h.
-option(HTTPP_MBEDTLS_THREADING_ALT "Use the alt threading layer (always on for Windows) instead of pthread" OFF)
-if(HTTPP_MBEDTLS_THREADING_ALT)
-    add_compile_definitions(HTTPP_MBEDTLS_THREADING_ALT)
-endif()
-set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${PROJECT_SOURCE_DIR}/cmake/httpp_mbedtls_config.h CACHE FILEPATH "" FORCE)
-find_package(Threads REQUIRED)
-set(LINK_WITH_PTHREAD ON CACHE BOOL "" FORCE)
-# threading_alt.h (the alt layer's types) must be found by every Mbed TLS source (it builds several object libraries
-# that do not see each other's include paths) and by everything that includes its headers: a directory-level include
-# path, inherited by the subdirectories added below, reaches all of them.
-if(WIN32 OR HTTPP_MBEDTLS_THREADING_ALT)
-    include_directories(${PROJECT_SOURCE_DIR}/src/core/mbedtls_alt)
-endif()
-add_subdirectory(${PROJECT_SOURCE_DIR}/src/third_party/mbedtls)
 
 # llhttp (vendored release C sources, unmodified, no Node needed): the HTTP/1.x parser of the async
 # server and client. Own C static target so the generated code is built without
@@ -268,7 +280,9 @@ target_link_libraries(httpp_core PUBLIC urlparser)
 # HTTPS support: mbedtls is linked PRIVATE and only src/core/tls_session.cpp
 # includes its headers, so consumers of httpp never need mbedtls on their own
 # include/link path.
-target_link_libraries(httpp_core PRIVATE mbedtls mbedx509)
+if(HTTPP_WITH_TLS)
+    target_link_libraries(httpp_core PRIVATE mbedtls mbedx509)
+endif()
 # Asio (standalone, header-only, vendored) runs the async engines: the server's
 # connection loop and the non-blocking client (epoll on Linux, kqueue on macOS,
 # IOCP on Windows). It is only ever included from src/core/async_server.cpp and

@@ -1,7 +1,6 @@
 #include "internal/websocket.hpp"
 #include "internal/logging.hpp"
-
-#include <psa/crypto.h>
+#include "internal/sha1.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -45,17 +44,8 @@ std::string close_body(std::uint16_t code, std::string_view reason) {
 } // namespace
 
 std::string ws_accept_key(const std::string& client_key) {
-    static std::once_flag once;
-    static bool ok = false;
-    std::call_once(once, [] { ok = psa_crypto_init() == PSA_SUCCESS; });  // idempotent, shared with the TLS and checksum code
-    if (!ok) throw std::runtime_error("cannot initialise the crypto backend");
-    const std::string input = client_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    unsigned char digest[PSA_HASH_LENGTH(PSA_ALG_SHA_1)];
-    std::size_t len = 0;
-    if (psa_hash_compute(PSA_ALG_SHA_1, reinterpret_cast<const unsigned char*>(input.data()), input.size(), digest, sizeof digest,
-                         &len) != PSA_SUCCESS)
-        throw std::runtime_error("SHA-1 failed");
-    return base64(digest, len);
+    const auto digest = sha1(client_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    return base64(digest.data(), digest.size());
 }
 
 bool ws_key_is_valid(const std::string& key) {

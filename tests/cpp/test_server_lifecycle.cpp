@@ -51,6 +51,7 @@ UTEST(httpp_mount, the_owners_chain_works_with_a_temporary_server) {
     ASSERT_TRUE(srv.url().rfind("http://127.0.0.1:", 0) == 0);
 }
 
+#if HTTPP_WITH_TLS // without TLS the error is "built without TLS", not a file name (test_tls_off.cpp)
 UTEST(httpp_mount, the_chain_goes_on_into_set_tls_which_names_the_file_it_cannot_read) {
     std::string message;
     try {
@@ -69,6 +70,7 @@ UTEST(httpp_mount, the_chain_goes_on_into_set_tls_which_names_the_file_it_cannot
     }
     ASSERT_TRUE(message.find("no_such_cert.pem") != std::string::npos);
 }
+#endif // HTTPP_WITH_TLS
 
 UTEST(httpp_server_handle, a_copy_shares_the_server_bind_through_one_and_url_through_the_other) {
     httpp::server a;

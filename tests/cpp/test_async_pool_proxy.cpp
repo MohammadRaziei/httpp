@@ -2,7 +2,11 @@
 // misbehave on purpose (hang up on a reused connection, refuse CONNECT, ...).
 #include "utest/utest.h"
 #include "internal/async_http.hpp"
+#include <asio.hpp>
+
+#if HTTPP_WITH_TLS
 #include "tls_test_server.hpp"
+#endif
 
 #include <chrono>
 #include <future>
@@ -11,10 +15,12 @@
 using httpp::detail::async_http;
 using httpp::detail::async_job;
 using asio::ip::tcp;
+#if HTTPP_WITH_TLS
 using testtls::tls_server;
 using testtls::ok_response;
 using testtls::keep_response;
 using testtls::write_pem;
+#endif
 using namespace std::chrono_literals;
 
 namespace {
@@ -271,6 +277,7 @@ UTEST(async_pool, a_fresh_connection_that_fails_is_not_retried) {
     ASSERT_EQ(1, srv.connections.load());
 }
 
+#if HTTPP_WITH_TLS
 UTEST(async_pool, tls_connections_are_reused_without_a_new_handshake) {
     tls_server srv(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return keep_response("secure"); });
     srv.keep_alive = true;
@@ -287,7 +294,9 @@ UTEST(async_pool, tls_connections_are_reused_without_a_new_handshake) {
     ASSERT_EQ(1, srv.handshakes_done.load());
     ASSERT_EQ(4, srv.requests_served.load());
 }
+#endif // HTTPP_WITH_TLS
 
+#if HTTPP_WITH_TLS
 UTEST(async_pool, different_tls_settings_do_not_share_a_connection) {
     tls_server srv(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return keep_response("x"); });
     srv.keep_alive = true;
@@ -302,6 +311,7 @@ UTEST(async_pool, different_tls_settings_do_not_share_a_connection) {
     ASSERT_EQ(200, run_now(eng, b).status);
     ASSERT_EQ(2, srv.handshakes_done.load());
 }
+#endif // HTTPP_WITH_TLS
 
 UTEST(async_pool, concurrent_requests_use_separate_connections_and_all_return_to_the_pool) {
     http_test_server srv;
@@ -361,6 +371,7 @@ UTEST(async_proxy, plain_http_goes_through_the_proxy_in_absolute_form) {
     ASSERT_TRUE(proxy.proxy_auth == "Basic dXNlcjpwYXNz");
 }
 
+#if HTTPP_WITH_TLS
 UTEST(async_proxy, https_is_tunnelled_with_connect) {
     tls_server origin(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return ok_response("through the tunnel"); });
     proxy_test_server proxy;
@@ -379,7 +390,9 @@ UTEST(async_proxy, https_is_tunnelled_with_connect) {
     ASSERT_TRUE(proxy.first_line == "CONNECT 127.0.0.1:" + std::to_string(origin.port()) + " HTTP/1.1");
     ASSERT_TRUE(proxy.proxy_auth == "Basic dXNlcjpwYXNz");
 }
+#endif // HTTPP_WITH_TLS
 
+#if HTTPP_WITH_TLS
 UTEST(async_proxy, the_certificate_is_still_checked_through_a_tunnel) {
     tls_server origin(testcerts::other_cert, testcerts::other_key, [](const std::string&) { return ok_response("never"); });
     proxy_test_server proxy;
@@ -392,7 +405,9 @@ UTEST(async_proxy, the_certificate_is_still_checked_through_a_tunnel) {
     auto r = run_now(eng, std::move(j));
     ASSERT_TRUE(r.error == httpp::error_kind::tls);
 }
+#endif // HTTPP_WITH_TLS
 
+#if HTTPP_WITH_TLS // CONNECT is only used for https; without TLS the request fails before it reaches the proxy (test_tls_off.cpp)
 UTEST(async_proxy, a_proxy_that_refuses_connect_is_a_connection_error_with_the_status) {
     proxy_test_server proxy;
     proxy.refuse_connect_with = 407;
@@ -407,6 +422,7 @@ UTEST(async_proxy, a_proxy_that_refuses_connect_is_a_connection_error_with_the_s
     ASSERT_TRUE(r.error_message.find("407") != std::string::npos);
     ASSERT_TRUE(r.error_message.find("authentication") != std::string::npos);
 }
+#endif // HTTPP_WITH_TLS
 
 UTEST(async_proxy, an_unreachable_proxy_is_a_connection_error) {
     int dead_port;
@@ -423,6 +439,7 @@ UTEST(async_proxy, an_unreachable_proxy_is_a_connection_error) {
     ASSERT_TRUE(r.error_message.find("proxy") != std::string::npos);
 }
 
+#if HTTPP_WITH_TLS
 UTEST(async_proxy, keep_alive_works_through_a_tunnel) {
     tls_server origin(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return keep_response("t"); });
     origin.keep_alive = true;
@@ -440,6 +457,7 @@ UTEST(async_proxy, keep_alive_works_through_a_tunnel) {
     ASSERT_EQ(1, proxy.tunnels.load()); // one tunnel, three requests
     ASSERT_EQ(1, origin.handshakes_done.load());
 }
+#endif // HTTPP_WITH_TLS
 
 // ------------------------------------------------------------------ proxy given as a URL (ADR-0067)
 
@@ -650,6 +668,7 @@ UTEST(async_socks5, a_refused_connection_and_a_non_socks_server_are_connection_e
     ASSERT_TRUE(v.error_message.find("not a SOCKS5 proxy") != std::string::npos);
 }
 
+#if HTTPP_WITH_TLS
 UTEST(async_socks5, https_runs_inside_the_tunnel_and_the_pool_keeps_it) {
     tls_server origin(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return keep_response("through socks"); });
     origin.keep_alive = true;
@@ -665,6 +684,7 @@ UTEST(async_socks5, https_runs_inside_the_tunnel_and_the_pool_keeps_it) {
     }
     ASSERT_EQ(1, socks.tunnels.load()); // one tunnel, two requests
 }
+#endif // HTTPP_WITH_TLS
 
 UTEST(client_socks5, set_proxy_takes_a_socks_url_and_refuses_what_it_cannot_speak) {
     http_test_server origin;

@@ -759,6 +759,9 @@ pip install .                                                       # the Python
 `httpp_utils` and `httpp_core` are shared libraries. `-DHTTPP_BUILD_SHARED_LIBS=OFF -DHTTPP_BUILD_PYTHON=OFF` builds them as static archives for a
 program that links httpp into its own executable (it is refused together with the Python bindings; ADR-0138).
 
+TLS (https, wss) comes from Mbed TLS. `-DHTTPP_WITH_TLS=OFF` leaves it out: a smaller, faster build that needs no Python packages at configure time. https and `server::tls()` then fail with a
+message that says the build has no TLS; plain HTTP and WebSocket work as before (ADR-0140).
+
 ## Status
 
 httpp is **alpha**: the API can still change between minor versions. Current limitations:

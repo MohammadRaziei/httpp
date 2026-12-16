@@ -106,6 +106,25 @@ jobs:
         TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
       run: ctest --test-dir build -R test_httpp_cpp --output-on-failure --timeout 1800
 
+  # Without TLS (ADR-0140). No `pip install`: the configure step of this build must not need the Python packages of the Mbed TLS generators.
+  no-tls:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Configure
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHTTPP_WITH_TLS=OFF -DHTTPP_BUILD_PYTHON=OFF -DHTTPP_BUILD_TESTS=ON
+
+    - name: Build
+      run: cmake --build build --target test_httpp_cpp -j"$(nproc)"
+
+    - name: Run C++ tests
+      run: ctest --test-dir build -R test_httpp_cpp --output-on-failure --timeout 900
+
   build-coverage:
     runs-on: ubuntu-latest
 

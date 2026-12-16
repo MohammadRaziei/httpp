@@ -3,7 +3,9 @@
 #include "utest/utest.h"
 #include "httpp/client.hpp"
 #include "local_server.hpp"
+#if HTTPP_WITH_TLS
 #include "tls_test_server.hpp"
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -304,6 +306,7 @@ UTEST(async_client_engine, an_unreachable_server_is_an_error_response_and_the_sl
 
 // ------------------------------------------------------------------ https
 
+#if HTTPP_WITH_TLS
 UTEST(client_async, https_with_a_ca_file) {
     testtls::tls_server srv(testcerts::good_cert, testcerts::good_key, [](const std::string&) { return testtls::ok_response("secure"); });
     const std::string ca = testtls::write_pem(testcerts::good_cert, "good");
@@ -316,6 +319,7 @@ UTEST(client_async, https_with_a_ca_file) {
     auto off = httpp::request("https://127.0.0.1:" + std::to_string(srv.port())).verify(false).run_async();
     { const auto response = get(off); ASSERT_EQ(200, response.status); }
 }
+#endif // HTTPP_WITH_TLS
 
 // ------------------------------------------------------------------ callback forms
 
