@@ -2,6 +2,8 @@
 
 #include "internal/basic_credentials.hpp"
 
+#include <urlparser.h>
+
 #include <asio/ip/address.hpp>
 #include <asio/ip/address_v4.hpp>
 #include <asio/ip/address_v6.hpp>
@@ -131,23 +133,10 @@ using ip16 = std::array<unsigned char, 16>;
 
 // asio hands an IPv4 text to the system's parser. On Windows that is WSAStringToAddress, which also takes "1.2.3", "1", "01.2.3.4" and
 // "0x7f.1" (shorthand and octal or hex parts); inet_pton on Linux and macOS takes four decimal parts only. The same text must give the same
-// answer everywhere (a trusted_proxies entry, an X-Forwarded-For value), so the shape of an IPv4 text is checked here first. A text with a
-// ':' is not IPv4 (IPv6, an IPv4-mapped one too) and is left to asio.
+// answer everywhere (a trusted_proxies entry, an X-Forwarded-For value), so the shape of an IPv4 text is checked first, with liburlparser's
+// strict dotted-quad parser. A text with a ':' is not IPv4 (IPv6, an IPv4-mapped one too) and is left to asio.
 bool is_plain_ipv4_or_not_ipv4(const std::string& t) {
-    if (t.find(':') != std::string::npos) return true;
-    std::size_t i = 0;
-    for (int part = 1;; ++part) {
-        std::size_t j = i;
-        int value = 0;
-        while (j < t.size() && t[j] >= '0' && t[j] <= '9') {
-            value = value * 10 + (t[j] - '0');
-            if (++j - i > 3) return false;
-        }
-        if (j == i || value > 255 || (j - i > 1 && t[i] == '0')) return false; // no digit, over 255, or a leading zero
-        if (j == t.size()) return part == 4;
-        if (t[j] != '.' || part == 4) return false;
-        i = j + 1;
-    }
+    return t.find(':') != std::string::npos || urlparser::ipv4::is_valid(t);
 }
 
 bool to_ip16(const std::string& text, ip16& out) {
