@@ -324,6 +324,17 @@ UTEST(httpp_forwarded_headers, the_client_is_the_first_address_from_the_right_th
     ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: 1.2.3\r\n").c_str());                // ignored, on Windows too
 }
 
+UTEST(httpp_forwarded_headers, ipv6_may_be_in_brackets_and_the_client_address_is_stored_without_them) {
+    local_server srv([](httpp::server& s) {
+        who_route(s);
+        httpp::forwarded_headers().trusted_proxies({"127.0.0.1", "[2001:db8::]/32", "::ffff:10.0.0.1"}).install(s);
+    });
+    ASSERT_STREQ("2001:db8:1::7|http|internal:8000", who(srv.port, "X-Forwarded-For: [2001:db8:1::7]\r\n").c_str());
+    ASSERT_STREQ("203.0.113.9|http|internal:8000", who(srv.port, "X-Forwarded-For: 203.0.113.9, [2001:db8::5], 10.0.0.1\r\n").c_str()); // the mapped entry is 10.0.0.1
+    ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: fe80::1%eth0\r\n").c_str());                          // a zone id: ignored
+    ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: 203.0.113.9:4711\r\n").c_str());                      // a port: ignored
+}
+
 UTEST(httpp_forwarded_headers, a_connection_that_is_not_trusted_is_left_alone) {
     local_server srv([](httpp::server& s) { who_route(s); httpp::forwarded_headers().trusted_proxies({"10.0.0.0/8"}).install(s); });
     ASSERT_STREQ("127.0.0.1|http|internal:8000", who(srv.port, "X-Forwarded-For: 203.0.113.9\r\nX-Forwarded-Proto: https\r\n").c_str());
@@ -335,7 +346,7 @@ UTEST(httpp_forwarded_headers, a_connection_that_is_not_trusted_is_left_alone) {
 
 UTEST(httpp_forwarded_headers, bad_entries_are_refused_and_change_nothing) {
     httpp::forwarded_headers f;
-    for (const char* bad : {"localhost", "10.0.0.0/33", "10.0.0.0/", "::1/129", "10.0.0.0/x", "", "1.2.3", "1", "1.2", "01.2.3.4", "0x7f.0.0.1", "1.2.3.4.5", "256.1.1.1", "1.2.3."})
+    for (const char* bad : {"localhost", "10.0.0.0/33", "10.0.0.0/", "::1/129", "10.0.0.0/x", "", "1.2.3", "1", "1.2", "01.2.3.4", "0x7f.0.0.1", "1.2.3.4.5", "256.1.1.1", "1.2.3.", "fe80::1%eth0", "1.2.3.4:80", "[::1]:80", "[1.2.3.4]"})
         ASSERT_TRUE(rejects([&] { f.trusted_proxies({bad}); }));
     f.trusted_proxies({"192.168.0.0/16", "2001:db8::/32", "::1", "127.0.0.1/32"}).trust_forwarded_host(true);
     httpp::server s;

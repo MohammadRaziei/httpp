@@ -14,8 +14,8 @@ such changes are listed under **Changed**).
 
 ### Changed
 
-- **One copy of the IPv4 text check.** `forwarded_headers` uses `urlparser::ipv4::is_valid` (liburlparser) to tell a plain dotted quad from the shorthand forms Windows accepts, instead of its own parser. The accepted texts are
-  the same.
+- **`forwarded_headers` parses addresses with liburlparser, not asio.** `trusted_proxies` entries and `X-Forwarded-For` values go through `urlparser::ipv4`/`ipv6`, so no platform parser (Windows' also takes `1.2.3`, `01.2.3.4`, `0x7f.1`) is
+  involved and the same text means the same on every platform. An IPv6 address may now be in brackets, as `Forwarded` (RFC 7239) writes it, and is stored without them in `client_ip`; a zone id (`fe80::1%eth0`) is refused.
 - **CI runs the tests on every platform it builds on, and under sanitizers (ADR-0137).** The C++ and Python suites now run on Windows and on Linux Arm too (Windows only built before), every wheel runs
   the Python suite again (an `import httpp` check had replaced it since 2026-12-03), and the C++ suite runs under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
 

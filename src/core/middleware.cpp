@@ -4,10 +4,6 @@
 
 #include <urlparser.h>
 
-#include <asio/ip/address.hpp>
-#include <asio/ip/address_v4.hpp>
-#include <asio/ip/address_v6.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -131,21 +127,33 @@ std::string encode(const std::string& s, bool keep_slash) {
 // An address as 16 bytes: IPv4 is kept as an IPv4-mapped IPv6 one, so one comparison covers both families.
 using ip16 = std::array<unsigned char, 16>;
 
-// asio hands an IPv4 text to the system's parser. On Windows that is WSAStringToAddress, which also takes "1.2.3", "1", "01.2.3.4" and
-// "0x7f.1" (shorthand and octal or hex parts); inet_pton on Linux and macOS takes four decimal parts only. The same text must give the same
-// answer everywhere (a trusted_proxies entry, an X-Forwarded-For value), so the shape of an IPv4 text is checked first, with liburlparser's
-// strict dotted-quad parser. A text with a ':' is not IPv4 (IPv6, an IPv4-mapped one too) and is left to asio.
-bool is_plain_ipv4_or_not_ipv4(const std::string& t) {
-    return t.find(':') != std::string::npos || urlparser::ipv4::is_valid(t);
+// Both families are parsed by liburlparser, not by asio: asio hands an IPv4 text to the system's parser, and on Windows that one also takes
+// "1.2.3", "1", "01.2.3.4" and "0x7f.1" while inet_pton on Linux and macOS does not. With liburlparser's own strict parsers no platform parser
+// is involved, so a trusted_proxies entry or an X-Forwarded-For value means the same on every platform. An IPv6 text may be in brackets
+// ("[2001:db8::1]", as RFC 7239 writes it in `Forwarded`); a zone id ("fe80::1%eth0") and a port are not an address and are refused.
+// `v4` (optional) tells a plain IPv4 text from an IPv6 one.
+bool to_ip16(const std::string& text, ip16& out, bool* v4 = nullptr) {
+    if (urlparser::ipv4::is_valid(text)) {
+        const auto b = urlparser::ipv4(text).bytes();
+        out = ip16{};
+        out[10] = 0xff;
+        out[11] = 0xff;
+        std::copy(b.begin(), b.end(), out.begin() + 12);
+        if (v4) *v4 = true;
+        return true;
+    }
+    if (urlparser::ipv6::is_valid(text)) {
+        const auto b = urlparser::ipv6(text).bytes();
+        std::copy(b.begin(), b.end(), out.begin());
+        if (v4) *v4 = false;
+        return true;
+    }
+    return false;
 }
 
-bool to_ip16(const std::string& text, ip16& out) {
-    if (!is_plain_ipv4_or_not_ipv4(text)) return false;
-    std::error_code ec;
-    const auto a = asio::ip::make_address(text, ec);
-    if (ec) return false;
-    out = a.is_v4() ? asio::ip::make_address_v6(asio::ip::v4_mapped, a.to_v4()).to_bytes() : a.to_v6().to_bytes();
-    return true;
+// "[2001:db8::1]" -> "2001:db8::1": the client address is stored without the brackets of the `Forwarded` notation.
+std::string unbracketed(const std::string& t) {
+    return t.size() >= 2 && t.front() == '[' && t.back() == ']' ? t.substr(1, t.size() - 2) : t;
 }
 
 struct network {
@@ -170,9 +178,8 @@ bool parse_network(const std::string& raw, network& out) {
     const auto slash = s.find('/');
     const std::string addr = s.substr(0, slash);
     ip16 b;
-    if (!to_ip16(addr, b)) return false;
-    std::error_code ec;
-    const bool v4 = asio::ip::make_address(addr, ec).is_v4();
+    bool v4 = false;
+    if (!to_ip16(addr, b, &v4)) return false;
     int max_bits = v4 ? 32 : 128;
     int bits = max_bits;
     if (slash != std::string::npos) {
@@ -241,7 +248,7 @@ void forwarded_headers::install(server& s) const {
                 if (!p->trusted(*it)) break;
             }
             ip16 check;
-            if (to_ip16(chosen, check)) req.client_ip = chosen;
+            if (to_ip16(chosen, check)) req.client_ip = unbracketed(chosen);
         }
         const std::string proto = req.header("X-Forwarded-Proto");
         if (!proto.empty()) {
