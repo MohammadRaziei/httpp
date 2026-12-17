@@ -224,3 +224,50 @@ def test_workers_drain_on_sigterm_and_the_supervisor_waits_for_them(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+# Server.listen() takes SIGINT and SIGTERM itself and only sets a flag; it does not leave them to the default handler, which raises KeyboardInterrupt.
+# On CPython 3.13 that exception, raised at the back edge of the `while` loop in listen(), is not caught by the `try` around the loop (the exception
+# table ends before its JUMP_BACKWARD): the process died with SIGINT (exit status -2) instead of stopping gracefully. A signal reaches that instruction
+# only by a narrow race, so the test looks at the handlers themselves, and at the outcome for both signals.
+FLAG_APP = '''
+import signal, sys
+from httpp import Server
+
+app = Server(openapi_url=None)
+
+@app.get("/handlers")
+def handlers():
+    plain = (signal.default_int_handler, signal.SIG_DFL, signal.SIG_IGN)
+    return ",".join(str(signal.getsignal(s) in plain) for s in (signal.SIGINT, signal.SIGTERM))
+
+app.listen("127.0.0.1", int(sys.argv[1]))
+'''
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM")
+def test_listen_catches_sigint_and_sigterm_by_a_flag_not_by_keyboardinterrupt():
+    port = free_port()
+    proc = subprocess.Popen([sys.executable, "-c", FLAG_APP, str(port)], env=child_env())
+    try:
+        wait_for(lambda: socket.create_connection(("127.0.0.1", port), timeout=1).close())
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/handlers")
+        assert conn.getresponse().read() == b"False,False"  # neither is still a default handler while the server listens
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM")
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
+def test_a_signal_is_a_graceful_stop_with_exit_status_0(sig):
+    port = free_port()
+    proc = subprocess.Popen([sys.executable, "-c", FLAG_APP, str(port)], env=child_env())
+    try:
+        wait_for(lambda: socket.create_connection(("127.0.0.1", port), timeout=1).close())
+        proc.send_signal(sig)
+        assert proc.wait(20) == 0  # not -2 or -15: killed by the signal itself
+    finally:
+        if proc.poll() is None:
+            proc.kill()

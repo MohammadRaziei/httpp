@@ -16,6 +16,13 @@ such changes are listed under **Changed**).
 - **The wheel for free-threaded Python 3.13 (`cp313t`).** Free-threading was experimental in 3.13 and cibuildwheel 4.x
   does not build it. On that interpreter `pip` falls back to the sdist. The `cp39-abi3`, `cp314t` and `cp315t` wheels stay.
 
+### Fixed
+
+- **`Server.listen()` could die with SIGINT (exit status -2) instead of stopping gracefully on SIGTERM or Ctrl+C, on CPython 3.13.** The loop that waits for the server relied on the default signal handler raising
+  `KeyboardInterrupt`, and on 3.13 an exception raised by a handler at the back edge of a `while` loop is not caught by the `try` around it (the exception table ends before the `JUMP_BACKWARD`). It showed up as
+  a rare failure of `test_httpp_run_with_ssl_options[plain]` in the wheel tests. `listen()` now takes SIGINT and SIGTERM itself while it serves and only sets a flag, as `httpp py run --reload` and the worker supervisor
+  already did; the old handlers are put back when it returns.
+
 ## [0.11.2] - 2026-12-16
 
 ### Added

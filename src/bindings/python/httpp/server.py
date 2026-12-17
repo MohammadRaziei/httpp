@@ -54,6 +54,7 @@ import json
 import os
 import re
 import selectors
+import signal
 import socket
 import sys
 import threading
@@ -1119,6 +1120,24 @@ def _adapt_ws(fn, plan, origins):
     return dispatch
 
 
+
+def _catch_stop_signals(stops):
+    """Make SIGINT and SIGTERM append to `stops` instead of raising KeyboardInterrupt (or killing the process); return a function that puts
+    the old handlers back. Only the main thread can install handlers; anywhere else nothing changes and nothing arrives."""
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    old = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        old[sig] = signal.signal(sig, lambda *_: stops.append(1))
+
+    def restore():
+        for sig, handler in old.items():
+            if handler is not None:  # None: the previous handler was not installed from Python
+                signal.signal(sig, handler)
+
+    return restore
+
+
 class Server(_Server):
     """httpp.Server plus @route/@get/@post/... decorators, hooks and settings.
 
@@ -1507,28 +1526,29 @@ class Server(_Server):
             finally:
                 finished.append(True)
 
+        stops = []  # one item per SIGINT/SIGTERM that arrived while serving (a plain list too: appending needs no lock)
+
         with self._lifecycle():
-            # The thread starts inside the try: a SIGTERM/Ctrl+C that lands right after it started (a test sends one the moment the
-            # port answers) must be a graceful stop, not a KeyboardInterrupt that escapes and kills the process with SIGINT.
+            # SIGINT and SIGTERM only add to `stops`; this loop acts on them. They do not raise KeyboardInterrupt here, because on CPython 3.13 an
+            # exception raised by a signal handler at the back edge of a `while` loop is not caught by the `try` around the loop (the exception
+            # table ends before its JUMP_BACKWARD): it escaped listen() and killed the process with SIGINT instead of stopping it gracefully.
+            # `httpp py run` (_run.py) and its supervisors (_reload.py) use the same pattern.
             # ponytail: this thread polls a flag every 50 ms instead of waiting on a threading.Event. A Ctrl+C that lands
             # inside Event.wait() can leave the Event's internal lock taken (or released twice) on free-threaded CPython,
             # and then this thread and the serving thread both block on it for ever. time.sleep holds no lock.
             # Upgrade path: signal.set_wakeup_fd, which wakes at once with no polling.
             thread = threading.Thread(target=serve, daemon=True)
+            restore = _catch_stop_signals(stops)  # before the thread starts: a signal sent the moment the port answers is already a graceful stop
             try:
                 thread.start()
                 while not finished:
+                    if stops:
+                        # Graceful (ADR-0038): requests in progress finish, within shutdown_timeout seconds. shutdown() and stop() do
+                        # nothing until the port is bound, so repeat until the server is really done; a second signal cuts at once.
+                        (self.stop if len(stops) > 1 else lambda: self.shutdown(self.shutdown_timeout))()
                     time.sleep(0.05)
-            except KeyboardInterrupt:
-                # Graceful (ADR-0038): requests in progress finish, within shutdown_timeout seconds. shutdown() and stop() do
-                # nothing until the port is bound, so repeat until the server is really done; a second Ctrl+C cuts at once.
-                hard = False
-                while thread.ident is not None and not finished:  # (an interrupt before the thread even started has nothing to stop)
-                    try:
-                        (self.stop if hard else lambda: self.shutdown(self.shutdown_timeout))()
-                        time.sleep(0.05)
-                    except KeyboardInterrupt:
-                        hard = True
+            finally:
+                restore()
         if failure:
             raise failure[0]
 
