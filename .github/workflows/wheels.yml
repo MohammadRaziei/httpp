@@ -18,11 +18,11 @@ jobs:
     name: Build SDist
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7.0.1
       with:
         submodules: false
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7.1.0
       with:
         python-version: "3.11"
         cache: "pip"
@@ -33,7 +33,7 @@ jobs:
     - name: Check metadata
       run: pipx run twine check dist/*
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@v7.0.2
       with:
         name: wheelhouse-sdist
         path: dist/*.tar.gz
@@ -51,23 +51,22 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7.0.1
       with:
         submodules: recursive
 
     - name: Build wheels
-      uses: pypa/cibuildwheel@v4.3.1
+      uses: pypa/cibuildwheel@v4.3.5
       env:
         MACOSX_DEPLOYMENT_TARGET: "10.13"
         CIBW_ARCHS_MACOS: universal2
         # Wheel layout (one build per platform for each row):
         #   cp39-abi3        every GIL-enabled Python from 3.9 up (the cp39-* selector;
         #                    see py-api = "cp39" in pyproject.toml).
-        #   cp313t / cp314t  free-threaded 3.13 and 3.14: abi3 cannot be loaded by
-        #                    free-threaded builds, so each gets a version-specific
+        #   cp314t           free-threaded 3.14: abi3 cannot be loaded by
+        #                    free-threaded builds, so it gets a version-specific
         #                    wheel (this is where the no-GIL speed comes from).
-        #                    cp313t is built by the separate cibuildwheel 3.x step below,
-        #                    because cibuildwheel 4.x dropped 3.13 free-threading.
+        #                    3.13t has no wheel: free-threading was experimental there.
         #   cp315t           free-threaded 3.15: abi3t (PEP 803, wheel.py-api =
         #                    "cp315.cp315t" in scikit-build-core >= 1.0) would replace
         #                    this and all later cpXXXt wheels, but it needs the PEP 793
@@ -85,20 +84,7 @@ jobs:
         # binary over compiling the newest sdist with Rust.
         CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
 
-    # cibuildwheel 4.x no longer supports free-threaded 3.13 (cp313t), so that one wheel
-    # comes from the 3.x series. Same wheelhouse/ folder: cibuildwheel never clears the
-    # output dir and the filenames differ by tag, so the artifact below stays flat.
-    - name: Build wheels (free-threaded 3.13)
-      uses: pypa/cibuildwheel@v3.4.1
-      env:
-        MACOSX_DEPLOYMENT_TARGET: "10.13"
-        CIBW_ARCHS_MACOS: universal2
-        CIBW_BUILD: "cp313t-*"
-        CIBW_ENABLE: cpython-freethreading
-        CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
-        CIBW_SKIP: pp*
-
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@v7.0.2
       with:
         name: wheelhouse-${{ matrix.os }}
         # A single path keeps the artifact flat (several paths would preserve

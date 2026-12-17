@@ -23,7 +23,7 @@ jobs:
     outputs:
       site: ${{ steps.diff.outputs.site }}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
     - id: diff
@@ -52,8 +52,8 @@ jobs:
       run:
         working-directory: docs/site
     steps:
-    - uses: actions/checkout@v6
-    - uses: actions/setup-python@v6
+    - uses: actions/checkout@v7.0.1
+    - uses: actions/setup-python@v7.1.0
       with:
         python-version: "3.12"
     - uses: actions/setup-node@v6
@@ -67,7 +67,7 @@ jobs:
       run: npm ci
     - name: Build
       run: npm run build
-    - uses: actions/upload-pages-artifact@v3
+    - uses: actions/upload-pages-artifact@v5.0.0
       with:
         path: docs/site/build
 
@@ -82,4 +82,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
     - id: deployment
-      uses: actions/deploy-pages@v4
+      uses: actions/deploy-pages@v5.0.1

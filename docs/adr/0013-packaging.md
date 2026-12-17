@@ -6,12 +6,12 @@
 ## Decision
 
 - One `cp39-abi3` wheel for ordinary Pythons (Cython with `Py_LIMITED_API=0x030900f0`).
-- Free-threaded Python (3.13t, 3.14t, ...) has no stable ABI; each version gets its own wheel (`cp313t`, `cp314t`, `cp315t`).
+- Free-threaded Python (3.14t, 3.15t, ...) has no stable ABI; each version gets its own wheel (`cp314t`, `cp315t`).
   `abi3t` arrives with CPython 3.15.
 - "One wheel for everywhere" is wrong: one wheel per operating system and architecture is needed.
 - `PIP_PREFER_BINARY=1` in CI so that `rpds-py` (a dependency of `jsonschema`) is not built from source with Rust.
-- CI: `cibuildwheel` 4.3.1 builds `cp39` (abi3), `cp314t` and `cp315t` on Linux, macOS (universal2) and Windows (AMD64 and x86);
-  `cp313t` comes from a separate step with `cibuildwheel` 3.4.1, because the 4.x series dropped free-threaded 3.13. Every wheel is tested with
+- CI: `cibuildwheel` 4.3.5 builds `cp39` (abi3), `cp314t` and `cp315t` on Linux, macOS (universal2) and Windows (AMD64 and x86);
+  there is no `cp313t` wheel. Every wheel is tested with
   `pytest {project}/tests` (extras: `pytest`, `pytest-xdist`, `pytest-cov`) and all of them are green.
 
 ## Consequences

@@ -24,7 +24,7 @@ FastAPI-style code (request bodies, response models, 422 errors) must work witho
   954 to 159 ns; an invalid model with 5 errors from 17,280 to 11,305 ns.
 - Equivalence with Pydantic is checked by 278 differential tests (242 in `test_validate_vs_pydantic.py` and 36 in
   `test_models_vs_pydantic.py`). They run only when Pydantic is installed and **do not run in CI** ([ADR-0015](0015-testing-and-ci.md)).
-- `_validate_cy` is marked `freethreading_compatible=True`. A test in `test_run.py` checks on the `cp313t`, `cp314t` and `cp315t`
+- `_validate_cy` is marked `freethreading_compatible=True`. A test in `test_run.py` checks on the `cp314t` and `cp315t`
   wheels in CI that the GIL is not turned back on at import; it is skipped on ordinary Python.
 
 ## Related

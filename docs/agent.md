@@ -349,7 +349,7 @@ CI today (see [ADR-0015](adr/0015-testing-and-ci.md)):
 | Wheels + Python tests inside each wheel (`wheels.yml`) | yes | yes (universal2) | yes (AMD64 and x86) |
 
 - One `cp39-abi3` wheel runs on every Python 3.9+ and is tested through `cibuildwheel` on the interpreters it installs.
-- The free-threaded builds (`3.13t`, `3.14t`, `3.15t`) have their own wheels.
+- The free-threaded builds (`3.14t`, `3.15t`) have their own wheels.
 - Everything is green. Platform-specific skips (SIGTERM tests on Windows, multi-worker tests off Linux) are listed in ADR-0015.
 
 ---

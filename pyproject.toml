@@ -73,7 +73,7 @@ build-type = "Release"
 # calls with no manual buffer-protocol/PyObject-internals access, so they
 # don't touch anything outside the limited API.
 #
-# Free-threaded Python cannot load abi3 wheels, so CI builds cp313t, cp314t and
+# Free-threaded Python cannot load abi3 wheels, so CI builds cp314t and
 # cp315t separately (see wheels.yml); scikit-build-core ignores py-api for them.
 [tool.scikit-build.wheel]
 py-api = "cp39"

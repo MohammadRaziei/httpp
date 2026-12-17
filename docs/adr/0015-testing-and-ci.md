@@ -12,7 +12,7 @@
 | Coverage (`test_httpp_cpp`, Codecov) | yes | no | no |
 | Wheel + Python tests inside the wheel (`wheels.yml`) | yes | yes (universal2) | yes (AMD64 and x86) |
 
-Wheels: `cp39` (abi3), `cp314t` and `cp315t` with `cibuildwheel` 4.3.1, and `cp313t` with 3.4.1. Python tests run with
+Wheels: `cp39` (abi3), `cp314t` and `cp315t` with `cibuildwheel` 4.3.5. Python tests run with
 `pytest {project}/tests` and only the `[test]` dependencies (`pytest`, `pytest-xdist`, `pytest-cov`).
 
 ## xfail

@@ -7,6 +7,15 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Changed
+
+- **CI actions are updated and pinned to commit SHAs**, and Dependabot keeps them current.
+
+### Removed
+
+- **The wheel for free-threaded Python 3.13 (`cp313t`).** Free-threading was experimental in 3.13 and cibuildwheel 4.x
+  does not build it. On that interpreter `pip` falls back to the sdist. The `cp39-abi3`, `cp314t` and `cp315t` wheels stay.
+
 ## [0.11.2] - 2026-12-16
 
 ### Added

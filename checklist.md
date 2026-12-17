@@ -36,7 +36,7 @@ Design: `docs/adr/0041-command-line.md`. `httpp server|browse|download|curl` nat
 - [x] CMake: `httpp_cli` target (`OUTPUT_NAME httpp`), SDK install to `bin/`, wheel install to `httpp/sdk/bin/`; `httpp_cli.py` (next to the package in site-packages) is the console script that finds and runs it
 - [x] README, CHANGELOG, ADR-0041
 - [x] Decided 2026-11-06: no `install` or `uninstall`
-- [ ] Wheel CI: the executable is present and runs in every wheel (`cp39-abi3`, `cp313t`, `cp314t`, `cp315t`) on three OS (also check `auditwheel repair` and `delocate` with an executable inside the package, and that the execute bit survives or is restored)
+- [ ] Wheel CI: the executable is present and runs in every wheel (`cp39-abi3`, `cp314t`, `cp315t`) on three OS (also check `auditwheel repair` and `delocate` with an executable inside the package, and that the execute bit survives or is restored)
 - [ ] Windows: the launcher's PATH for the DLL and the executable's own `py` spawn were never compiled or run
 - [x] Launcher outside the `httpp` package: native commands start in 25 ms through the console script (2 ms for the executable alone)
 - [ ] macOS: `@executable_path` RPATH and the 10.13 limits in `src/cli` were never compiled or run

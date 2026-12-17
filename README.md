@@ -432,11 +432,10 @@ def bad_value(request, exc):
   listens, shutdown after it stopped, in reverse order. A failing startup hook stops the launch; a failing
   shutdown hook is logged and the others still run.
 
-### Free-threaded Python (3.13t, 3.14t)
+### Free-threaded Python (3.14t, 3.15t)
 
-There are three kinds of wheel: a `cp39-abi3` wheel per platform for every ordinary Python 3.9+, a
-`cp313-abi3` wheel per platform that pip prefers on Python 3.13+ (it is built against the newer stable ABI),
-and version-specific `cp313-cp313t` / `cp314-cp314t` wheels for the free-threaded builds, which have no
+There are two kinds of wheel: a `cp39-abi3` wheel per platform for every ordinary Python 3.9+,
+and version-specific `cp314-cp314t` / `cp315-cp315t` wheels for the free-threaded builds, which have no
 stable ABI yet (it arrives with 3.15 as `abi3t`; we will move to it once Cython and
 scikit-build-core support it). The extension declares itself free-threading compatible, so importing
 httpp keeps the GIL off. On such an interpreter plain `def` handlers on the server's pool threads

@@ -58,7 +58,7 @@ the user's module), and a second parser for `run` in C++ would have to be kept i
 
 - A native command started through `httpp` costs one Python start before the `exec` (measured 25 ms against 2 ms for the executable itself, Linux, Python 3.13; 78 ms when the launcher was inside the package), then runs without Python and without the GIL. `httpp py ...` imports the package as it must.
   The launcher must not import `httpp` at module level (a test checks it). The cost of the layout: a top-level module `httpp_cli` in site-packages.
-- The wheel holds one platform executable (383 KB, 170 KB compressed) and no second library; every wheel (`cp39-abi3`, `cp313t`, `cp314t`, `cp315t`) carries it.
+- The wheel holds one platform executable (383 KB, 170 KB compressed) and no second library; every wheel (`cp39-abi3`, `cp314t`, `cp315t`) carries it.
 - Run directly (not through the launcher), `httpp/sdk/bin/httpp py ...` has no Python next to it: it needs `HTTPP_PYTHON` or a PATH Python that has httpp.
 - Breaking: `httpp run ...` is now `httpp py run ...`, `httpp path ...` is now `httpp py path ...` (CHANGELOG).
 - `ponytail:` on Windows the Python is `python.exe` next to the executable or on PATH, no registry lookup (PEP 514).

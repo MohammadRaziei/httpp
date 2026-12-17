@@ -20,7 +20,7 @@ A review of `.github/workflows` against the README and `checklist.md` found four
   `ubuntu-24.04-arm` joins the matrix, so the C++ suite and the Python suite run on Linux x86_64, Linux aarch64, macOS and Windows.
 - **`cmake.yml`: a `sanitizers` job** (Linux, two legs, `fail-fast: false`): AddressSanitizer with UndefinedBehaviorSanitizer (`-fno-sanitize-recover=undefined`, so a finding fails the run), and
   ThreadSanitizer. `HTTPP_BUILD_PYTHON=OFF`, target `test_httpp_cpp` only. A sanitizer report fails the job (ASan and UBSan abort; TSan exits with its report code); nothing is suppressed.
-- **`wheels.yml`: no `CIBW_TEST_COMMAND`.** Both cibuildwheel steps (4.x and the 3.x one for cp313t) fall back to the `pyproject.toml` command, so every wheel on every runner, the aarch64 ones
+- **`wheels.yml`: no `CIBW_TEST_COMMAND`.** The cibuildwheel step falls back to the `pyproject.toml` command, so every wheel on every runner, the aarch64 ones
   included (a native runner, no emulation), runs the Python suite against the installed wheel in a clean environment. The comment in the workflow says why the variable must stay unset.
 - README's platform paragraph is changed to say exactly this; `checklist.md` records what is done and what is still open.
 

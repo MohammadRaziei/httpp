@@ -283,7 +283,7 @@ graph TB
 ### Principle 5: cross-platform
 
 - Goal: ARM / x86, Windows / Linux / macOS.
-- **"One wheel for everywhere" is wrong:** one wheel per operating system and architecture is needed. For ordinary Pythons one `cp39-abi3` is enough; free-threaded Python (3.13t, 3.14t, 3.15t) has no stable ABI and needs a **separate wheel for each version** (`cp313t`, `cp314t`, `cp315t`). `abi3t` arrives with CPython 3.15.
+- **"One wheel for everywhere" is wrong:** one wheel per operating system and architecture is needed. For ordinary Pythons one `cp39-abi3` is enough; free-threaded Python (3.14t, 3.15t) has no stable ABI and needs a **separate wheel for each version** (`cp314t`, `cp315t`). `abi3t` arrives with CPython 3.15.
 - CI builds and tests the wheels on Linux, macOS and Windows ([ADR-0013](adr/0013-packaging.md)).
 
 ---
@@ -301,7 +301,7 @@ Each one has an ADR with context, rejected alternatives and consequences: [docs/
 | Event loop (I/O) | Asio | full control, no dependency | libuv (a dependency) |
 | Loop for `async def` handlers | **standard asyncio** | compatible with httpx, asyncpg, anyio | asyncio loop on Asio (uvloop-style: far too heavy); a custom coroutine runner (incompatible with asyncio libraries) |
 | Multi-process (`--workers`) | fresh processes + `SO_REUSEPORT`, Linux only | `fork` with a shared epoll is not safe | fork |
-| Packaging | `cp39-abi3` + a separate wheel per free-threaded version | no stable ABI for 3.13t/3.14t/3.15t | n/a |
+| Packaging | `cp39-abi3` + a separate wheel per free-threaded version | no stable ABI for 3.14t/3.15t | n/a |
 | API | **native Starlette-like** (FastAPI-like on top), replacing FastAPI/Starlette and uvicorn | owning both layers = no boundary and room for shared memory and declarative work in C++ | running stock FastAPI on an ASGI adapter (keeps the boundary) |
 | Command line | CLI11 (vendored), with the standard server options defined once for `httpp server`, `httpp browse` and `httpp::application` ([ADR-0041](adr/0041-command-line.md), [ADR-0130](adr/0130-application.md)) | one name and one help text for an option everywhere; CLI11 never appears in a public header | a hand-written parser; a copy of the options in every command |
 | HTTP/2 | ❌ no | conflicts with the goals | n/a |

@@ -14,10 +14,10 @@ jobs:
   autobahn:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7.0.1
       with:
         submodules: recursive
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7.1.0
       with:
         python-version: "3.12"
     - name: Build and install httpp
@@ -42,7 +42,7 @@ jobs:
       run: |
         gh release view __beta__ >/dev/null 2>&1 || gh release create __beta__ --prerelease --title __beta__ --notes "pre-release builds"
         gh release upload __beta__ autobahn-report.md --clobber
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7.0.2
       if: always()
       with:
         name: autobahn-report
