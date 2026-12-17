@@ -7,22 +7,6 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
-### Changed
-
-- **CI actions are updated and pinned to commit SHAs**, and Dependabot keeps them current.
-
-### Removed
-
-- **The wheel for free-threaded Python 3.13 (`cp313t`).** Free-threading was experimental in 3.13 and cibuildwheel 4.x
-  does not build it. On that interpreter `pip` falls back to the sdist. The `cp39-abi3`, `cp314t` and `cp315t` wheels stay.
-
-### Fixed
-
-- **`Server.listen()` could die with SIGINT (exit status -2) instead of stopping gracefully on SIGTERM or Ctrl+C, on CPython 3.13.** The loop that waits for the server relied on the default signal handler raising
-  `KeyboardInterrupt`, and on 3.13 an exception raised by a handler at the back edge of a `while` loop is not caught by the `try` around it (the exception table ends before the `JUMP_BACKWARD`). It showed up as
-  a rare failure of `test_httpp_run_with_ssl_options[plain]` in the wheel tests. `listen()` now takes SIGINT and SIGTERM itself while it serves and only sets a flag, as `httpp py run --reload` and the worker supervisor
-  already did; the old handlers are put back when it returns.
-
 ## [0.11.2] - 2026-12-16
 
 ### Added
@@ -39,12 +23,22 @@ such changes are listed under **Changed**).
   involved and the same text means the same on every platform. An IPv6 address may now be in brackets, as `Forwarded` (RFC 7239) writes it, and is stored without them in `client_ip`; a zone id (`fe80::1%eth0`) is refused.
 - **CI runs the tests on every platform it builds on, and under sanitizers (ADR-0137).** The C++ and Python suites now run on Windows and on Linux Arm too (Windows only built before), every wheel runs
   the Python suite again (an `import httpp` check had replaced it since 2026-12-03), and the C++ suite runs under AddressSanitizer with UndefinedBehaviorSanitizer and under ThreadSanitizer.
+- **CI actions are updated and pinned to commit SHAs**, and Dependabot keeps them current.
+
+### Removed
+
+- **The wheel for free-threaded Python 3.13 (`cp313t`).** Free-threading was experimental in 3.13 and cibuildwheel 4.x
+  does not build it. On that interpreter `pip` falls back to the sdist. The `cp39-abi3`, `cp314t` and `cp315t` wheels stay.
 
 ### Fixed
 
 - **Windows answered differently from Linux and macOS in two places.** `forwarded_headers` took a shorthand IPv4 text such as `1.2.3`, `1` or `01.2.3.4` as an address (in `trusted_proxies` and in `X-Forwarded-For`, because
   Windows parses it with `WSAStringToAddress`); only four decimal parts are an address now, everywhere. `env::set` took a name with `=` and made a variable that `get` could not find; like on POSIX, such a name (and an empty one) is refused by
   `set` and `unset`, and `get` finds nothing for it.
+- **`Server.listen()` could die with SIGINT (exit status -2) instead of stopping gracefully on SIGTERM or Ctrl+C, on CPython 3.13.** The loop that waits for the server relied on the default signal handler raising
+  `KeyboardInterrupt`, and on 3.13 an exception raised by a handler at the back edge of a `while` loop is not caught by the `try` around it (the exception table ends before the `JUMP_BACKWARD`). It showed up as
+  a rare failure of `test_httpp_run_with_ssl_options[plain]` in the wheel tests. `listen()` now takes SIGINT and SIGTERM itself while it serves and only sets a flag, as `httpp py run --reload` and the worker supervisor
+  already did; the old handlers are put back when it returns.
 
 ## [0.11.1] - 2026-12-12
 
@@ -760,7 +754,8 @@ First release.
 - Single umbrella header `include/httpp.h` that carries the version, and `version.py` for tagging and releases.
 - CMake and wheels workflows in CI.
 
-[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/MohammadRaziei/httpp/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/MohammadRaziei/httpp/compare/v0.11.1...v0.11.2
 [0.12.0]: https://github.com/MohammadRaziei/httpp/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/MohammadRaziei/httpp/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/MohammadRaziei/httpp/compare/v0.10.1...v0.11.0
