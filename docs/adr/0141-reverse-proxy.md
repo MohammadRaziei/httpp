@@ -1,6 +1,6 @@
 # ADR-0141: `reverse_proxy`: a streaming reverse proxy as a mountable part
 
-Status: written, built and tested on Linux with `HTTPP_WITH_TLS=OFF` (the C++ suite: 926 tests, 21 of them new); not yet run in CI, with TLS ON, on Windows or on macOS
+Status: written, built and tested on Linux with `HTTPP_WITH_TLS=OFF` (the C++ suite: 934 tests, 29 of them new); not yet run in CI, with TLS ON, under a thread sanitizer, on Windows or on macOS
 
 ## Context
 
@@ -27,6 +27,14 @@ there: a server with a router, an async client engine with a connection pool. Tw
   The proxy keeps one read of the upstream between the two: the engine is paused until the server asks for the next piece, so memory is one piece and a slow client slows the upstream down.
 - **`server::forward(prefix, handler)`** (private, `reverse_proxy` is a friend): every method under a prefix goes to an async handler when no route matches. The prefix is matched on the path as sent, on whole
   segments; the longest wins. Routes win over it, so `/api/health` can be answered locally.
+- **WebSocket (and any `Upgrade`)** is a byte pipe, not a parsed protocol. An upgrade request (`GET` with `Connection: Upgrade` and `Upgrade: ...`) is passed on with those two headers. If the upstream answers
+  101, its head goes back to the client as it is through a new private `responder::upgrade` (the server's existing `tunnel`, the same one WebSocket routes use), and the two sockets are tied together:
+  - Upstream side: `async_job::upgrade` (an `upgrade_sink`) makes the client engine end the exchange at the 101 and hand the connection to a `duplex`, which reads and writes the socket at the same time
+    (the engine's connection class does one operation at a time) and speaks TLS through the connection's own session. Bytes that came with the head are delivered first.
+  - Each side pushes to the other's thread (the server's I/O thread, the proxy engine's loop thread). When more than 1 MiB waits to go out on one side, the other side stops reading its socket until it
+    is down to 256 KiB, so a slow peer slows the fast one down; a drain that happens while the pause is being set is re-checked.
+  - Either side ending ends the other: what was already sent is still delivered, then the other connection is closed after its queue is flushed (3 s of lingering at most).
+  Frames are never parsed, so `permessage-deflate`, sub-protocols and non-WebSocket upgrades pass. An answer other than 101 is an ordinary answer.
 - The proxy has an **engine of its own** (not the shared client engine): the server's hooks may run on the thread that calls `responder::send`, which here is the engine's loop thread, and a slow hook must delay
   proxied requests only.
 
@@ -42,13 +50,14 @@ there: a server with a router, an async client engine with a connection pool. Tw
 ## Consequences
 
 - `response` gains two fields and `server_request` one; Python's parity is not extended (no binding of `stream_async`, `target` or the proxy yet).
-- Request bodies are not streamed: the server holds a whole request in memory (up to `max_body`), so a very large upload is held and copied once. Upgrade requests (WebSocket) are not proxied: `Upgrade` is dropped, so
-  the upstream answers an ordinary request.
+- Request bodies are not streamed: the server holds a whole request in memory (up to `max_body`), so a very large upload is held and copied once.
+- An open WebSocket has no idle limit on either side (the proxy's `timeout()` is for the handshake): a half-dead peer is found only by TCP or by the application's own pings.
 - A client that disconnects while the upstream is silent is noticed when the next piece arrives or the upstream's `timeout()` passes; the server does not read a connection while it writes an answer.
 - `timeout()` is per step (connect, write, each read), not for the whole request, so a stream may last as long as the upstream keeps sending. The answer to a request that has not started within
   `server::async_timeout()` (60 s) is a 504 whatever `timeout()` says.
-- Not verified: TLS ON (an https upstream goes through the same engine as every https request, but no test of the proxy uses it), Windows, macOS, load.
+- Not verified: TLS ON (an https/wss upstream goes through the same engine as every https request and the duplex has a TLS path, but no test of the proxy uses it), a thread sanitizer run of the pipe (it is
+  shared between two threads), Windows, macOS, load.
 
 ## Related
 
-ADR-0007 (mountable parts), ADR-0051 (the body sink), ADR-0069 (`forwarded_headers`), ADR-0114 (one piece read ahead), ADR-0140.
+ADR-0007 (mountable parts), ADR-0026 (the server's tunnel), ADR-0051 (the body sink), ADR-0069 (`forwarded_headers`), ADR-0114 (one piece read ahead), ADR-0140.

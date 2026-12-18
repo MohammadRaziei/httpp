@@ -94,6 +94,8 @@ struct async_http::impl {
     // Destruction order matters (reverse of declaration): idle connections go first, while `io` lives.
     std::map<key_t, std::deque<std::shared_ptr<connection>>> idle; // loop thread only
     std::unordered_set<std::shared_ptr<exchange>> live;             // loop thread only
+    struct duplex;
+    std::unordered_set<std::shared_ptr<duplex>> pipes;              // upgraded connections (loop thread only)
     // Trust settings per (verify, ca_file). The system roots take tens of ms to parse: do it once.
     // ponytail: never evicted; a program uses a handful of ca_file values. Upgrade: LRU if that changes.
     std::map<std::tuple<bool, std::string>, std::shared_ptr<const tls_context>> tls_contexts; // loop thread only
@@ -538,6 +540,7 @@ struct async_http::impl {
         bool streaming = false;     // the body goes to job.sink->on_data
         bool discarding = false;    // the body is read and thrown away
         bool resp_keep = false;     // the response allows the connection to be reused
+        bool upgraded = false;      // the answer is a 101 and the job has an upgrade_sink: the connection becomes a pipe
         bool got_bytes = false;     // any response byte arrived on this attempt
         bool retried = false;
         std::string leftover;       // bytes after the end of the response (then the connection is not reusable)
@@ -606,6 +609,7 @@ struct async_http::impl {
                     return 0;
                 }
                 e->message_done = true;
+                if (e->job.upgrade && e->res.status == 101) e->upgraded = true;
                 return HPE_PAUSED; // stop here: whatever follows is not part of this response
             };
             llhttp_init(&parser, HTTP_RESPONSE, &settings);
@@ -843,6 +847,7 @@ struct async_http::impl {
             if (r == HPE_PAUSED) { // the response is complete; anything after it is stray
                 const char* pos = llhttp_get_error_pos(&parser);
                 if (pos && pos >= data && pos < data + n) leftover.assign(pos, static_cast<std::size_t>(data + n - pos));
+                if (upgraded) { begin_pipe(); return false; }
                 succeed();
                 return false;
             }
@@ -853,6 +858,17 @@ struct async_http::impl {
             return true;
         }
 
+        // The 101 came: the connection leaves HTTP. The pipe owns it from here; the exchange reports the 101 head and is over.
+        void begin_pipe() {
+            auto pipe = std::make_shared<duplex>(owner, conn, std::move(job.upgrade), std::move(leftover));
+            leftover.clear();
+            conn->drop_pending();
+            ++conn->armed; // no per-step deadline runs on a pipe
+            conn->timer.cancel();
+            complete();
+            pipe->start();
+        }
+
         // The peer closed the connection: a body that ends there is legal, a cut-off one is not.
         void on_eof() {
             llhttp_errno_t r = llhttp_finish(&parser);
@@ -861,6 +877,168 @@ struct async_http::impl {
                 return succeed();
             }
             fail(error_kind::connection, "connection closed before the response was complete");
+        }
+    };
+
+    // ---------------------------------------------------------------- an upgraded connection (after a 101)
+    // Reads and writes run at the same time (the connection class does one operation at a time, which is right for a request and its answer but
+    // not for a stream), so this does its own socket I/O on the connection's socket and TLS session. Loop thread only, except the methods of
+    // upgrade_io, which post to it.
+    struct duplex : upgrade_io, std::enable_shared_from_this<duplex> {
+        impl& owner;
+        std::shared_ptr<connection> conn;
+        std::shared_ptr<upgrade_sink> sink;
+        std::string first;              // plaintext that arrived in the same read as the head
+        std::string outq;               // bytes (ciphertext for TLS) waiting for the socket
+        std::size_t outq_plain = 0;     // the plaintext that outq stands for
+        std::string wire;               // in flight
+        std::size_t wire_plain = 0;
+        bool writing = false, reading = false, paused = false, flushing = false, shut = false, dead = false;
+        asio::steady_timer linger;
+
+        duplex(impl& o, std::shared_ptr<connection> c, std::shared_ptr<upgrade_sink> s, std::string head_rest)
+            : owner(o), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger(o.io) {}
+
+        template <class F>
+        void run(F f) {  // here when on the loop thread (a callback of the sink asking for something takes effect before the next read), else posted
+            if (owner.io.get_executor().running_in_this_thread()) return f();
+            asio::post(owner.io, [self = shared_from_this(), f = std::move(f)]() mutable { f(); });
+        }
+
+        void start() {
+            owner.pipes.insert(shared_from_this());
+            if (sink->on_open) sink->on_open(shared_from_this());
+            if (dead) return;
+            if (!first.empty()) {
+                std::string d = std::move(first);
+                first.clear();
+                deliver(d.data(), d.size());
+                if (dead) return;
+            }
+            if (conn->tls) drain_tls();      // plaintext the TLS session already holds
+            if (!dead) read_more();
+        }
+
+        void write(std::string data) override {
+            if (data.empty()) return;
+            run([this, d = std::move(data), keep = shared_from_this()]() mutable { do_write(std::move(d)); });
+        }
+        void pause_reading(bool pause) override {
+            run([this, pause, keep = shared_from_this()] {
+                paused = pause;
+                if (!pause) read_more();
+            });
+        }
+        void close() override {
+            run([this, keep = shared_from_this()] { kill(); });
+        }
+        void close_after_flush() override {
+            run([this, keep = shared_from_this()] {
+                if (dead || flushing) return;
+                flushing = true;
+                if (conn->tls) {
+                    conn->tls->close_notify();
+                    outq += conn->tls->take_output();
+                }
+                linger.expires_after(std::chrono::seconds(3));
+                linger.async_wait([self = shared_from_this()](std::error_code ec) { if (!ec) self->kill(); });
+                pump_write();
+                read_more(); // the peer's last bytes are thrown away; its end ends the wait
+            });
+        }
+
+        void do_write(std::string d) {
+            if (dead || flushing) return;
+            if (conn->tls) {
+                if (conn->tls->write(d) == tls_session::result::failed) return kill();
+                outq += conn->tls->take_output();
+            } else {
+                outq += d;
+            }
+            outq_plain += d.size();
+            pump_write();
+        }
+
+        void pump_write() {
+            if (dead || writing) return;
+            if (outq.empty()) {
+                if (flushing && !shut) { // everything is out: tell the peer there is no more
+                    shut = true;
+                    std::error_code ignored;
+                    conn->sock.shutdown(tcp::socket::shutdown_send, ignored);
+                }
+                return;
+            }
+            wire = std::move(outq);
+            outq.clear();
+            wire_plain = outq_plain;
+            outq_plain = 0;
+            writing = true;
+            asio::async_write(conn->sock, asio::buffer(wire), [self = shared_from_this()](std::error_code ec, std::size_t) {
+                self->writing = false;
+                if (self->dead) return;
+                if (ec) return self->kill();
+                const std::size_t plain = self->wire_plain;
+                self->wire_plain = 0;
+                if (plain && self->sink->on_written) self->sink->on_written(plain);
+                if (self->dead) return;
+                self->pump_write();
+            });
+        }
+
+        void read_more() {
+            if (dead || reading || (paused && !flushing)) return;
+            reading = true;
+            conn->sock.async_read_some(asio::buffer(conn->rbuf), [self = shared_from_this()](std::error_code ec, std::size_t n) {
+                self->reading = false;
+                if (self->dead) return;
+                if (ec) return self->kill(); // the peer ended (or the socket failed)
+                self->on_wire(n);
+            });
+        }
+
+        void on_wire(std::size_t n) {
+            if (flushing) return read_more(); // closing: whatever the peer still sends is thrown away
+            if (!conn->tls) {
+                deliver(conn->rbuf.data(), n);
+            } else {
+                conn->tls->feed(conn->rbuf.data(), n);
+                drain_tls();
+            }
+            if (!dead) read_more();
+        }
+
+        void drain_tls() {
+            for (;;) {
+                std::string plain;
+                const auto r = conn->tls->read(plain);
+                if (r == tls_session::result::ok) {
+                    deliver(plain.data(), plain.size());
+                    if (dead) return;
+                    continue;
+                }
+                if (r != tls_session::result::more) return kill(); // close_notify, or a failure
+                break;
+            }
+            const std::string out = conn->tls->take_output(); // alerts, session tickets
+            if (!out.empty()) {
+                outq += out;
+                pump_write();
+            }
+        }
+
+        void deliver(const char* data, std::size_t n) {
+            if (n && sink->on_bytes) sink->on_bytes(data, n);
+        }
+
+        void kill() {
+            if (dead) return;
+            dead = true;
+            auto keep = shared_from_this();
+            linger.cancel();
+            conn->close();
+            owner.pipes.erase(keep);
+            if (sink->on_close) sink->on_close();
         }
     };
 };
@@ -903,6 +1081,8 @@ async_http::~async_http() {
     asio::post(impl_->io, [this] {
         auto copy = impl_->live;
         for (auto& e : copy) e->abort_now(error_kind::canceled, "client destroyed");
+        auto pipes = impl_->pipes;
+        for (auto& d : pipes) d->kill();
         std::vector<std::shared_ptr<impl::connection>> pooled;
         for (auto& [key, list] : impl_->idle) for (auto& c : list) pooled.push_back(c);
         for (auto& c : pooled) c->close();

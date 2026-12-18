@@ -20,8 +20,13 @@
 //  - a request the upstream cannot answer (cannot connect, drops the connection before the head) gets 502; one that takes longer than
 //    timeout() to answer gets 504; a path with a "." or ".." segment gets 400 (it could climb out of the upstream's base path).
 //
-// What it does not do (yet): WebSocket and other Upgrade requests (the upstream does not see Upgrade, so it answers an ordinary request),
-// streaming of the REQUEST body (the server holds a whole request in memory, see server::max_body), load balancing, health checks, caching.
+//  - an Upgrade request (WebSocket) that the upstream accepts with 101 becomes a byte pipe between the two connections, in both directions,
+//    with back-pressure. The proxy does not read frames, so extensions and sub-protocols pass untouched and any protocol that upgrades works.
+//    An upstream that answers the Upgrade request with anything but 101 is answered like any other request. The upstream's per-step timeout
+//    covers the handshake only; an open pipe has no idle limit (ping from one end if you need one).
+//
+// What it does not do (yet): streaming of the REQUEST body (the server holds a whole request in memory, see server::max_body), load balancing,
+// health checks, caching.
 //
 // Behind this server a forwarded_headers middleware should be installed when another proxy stands in front of it, so that the client address
 // and scheme it passes on are the real ones.

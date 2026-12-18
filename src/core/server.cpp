@@ -327,6 +327,16 @@ void responder::send(response res) const {
     impl_->settle_once();
 }
 
+void responder::upgrade(std::vector<std::pair<std::string, std::string>> headers, std::shared_ptr<detail::tunnel> tunnel) const {
+    if (!impl_ || impl_->answered.exchange(true)) return; // only the first answer counts
+    detail::wire_response w;
+    w.status = 101;
+    w.headers = std::move(headers);
+    w.upgrade = std::move(tunnel);
+    impl_->answer(std::move(w)); // as a WebSocket accept does: the 101 goes out as it is, the hooks do not run for it
+    impl_->settle_once();
+}
+
 // ---- WebSocket upgrade: the pending decision (see ws_acceptor in httpp/websocket.hpp) ----
 namespace {
 

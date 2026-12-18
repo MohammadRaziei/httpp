@@ -103,7 +103,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0138](0138-build-shared-libs-option.md) | `HTTPP_BUILD_SHARED_LIBS` (default ON): `httpp_utils` and `httpp_core` as static archives for a process with one module; refused with the Python bindings; a static ASan leg in CI | written, verified on Linux |
 | [0139](0139-windows-dlls-next-to-test-programs.md) | On Windows a test program gets the DLLs it needs copied next to it (`httpp_copy_runtime_dlls`); the consumer test builds one configuration to one place | written, verified for the DLL part |
 | [0140](0140-with-tls-option.md) | `HTTPP_WITH_TLS` (default ON): Mbed TLS is optional; OFF swaps one translation unit for a stub, https and `server::tls()` report that the build has no TLS; the WebSocket handshake has its own SHA-1 |
-| [0141](0141-reverse-proxy.md) | `httpp::reverse_proxy`: a streaming reverse proxy as a mountable part; `body_sink::hold` and `response::stream_async` give back-pressure without a blocked thread; `server::forward` mounts a subtree for every method | accepted |
+| [0141](0141-reverse-proxy.md) | `httpp::reverse_proxy`: a streaming reverse proxy as a mountable part; `body_sink::hold` and `response::stream_async` give back-pressure without a blocked thread; `server::forward` mounts a subtree for every method; WebSocket and other upgrades become a byte pipe | accepted |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet

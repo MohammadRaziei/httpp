@@ -132,13 +132,18 @@ using handler = std::function<void(const server_request&, response&)>;
 //  - If the server is destroyed first, pending connections are closed and a
 //    later send() does nothing. Dropping every copy of a responder without
 //    calling send() closes the connection without a response.
+namespace detail { class tunnel; struct proxy_access; } // internal: the engine's byte stream after a 101, and the way reverse_proxy reaches responder::upgrade
+
 class responder {
 public:
     HTTPP_API void send(response res) const;
 
 private:
     friend class server;
+    friend struct detail::proxy_access; // reverse_proxy answers 101 with the pipe to an upstream
     friend struct detail::ws_upgrade;  // a pending WebSocket upgrade answers through the same state
+    // Answers with 101 and the given headers (written as they are), then the connection belongs to `tunnel`. First answer wins, like send().
+    void upgrade(std::vector<std::pair<std::string, std::string>> headers, std::shared_ptr<detail::tunnel> tunnel) const;
     struct impl;
     std::shared_ptr<impl> impl_;
 };

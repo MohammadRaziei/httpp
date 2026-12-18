@@ -88,6 +88,26 @@ struct body_source {
     std::function<void(std::uint64_t sent)> on_sent;
 };
 
+// An upgraded connection (ADR-0142): after a 101 answer to a job that has an `upgrade_sink`, the exchange ends and the socket belongs to the
+// sink, as a byte stream in both directions (TLS included). What the sink gets to drive it is this object; every method is thread-safe and may be
+// called from inside the sink's own callbacks.
+struct upgrade_io {
+    virtual ~upgrade_io() = default;
+    virtual void write(std::string data) = 0;     // queued, written in order, one async write at a time
+    virtual void pause_reading(bool pause) = 0;   // stop (or resume) reading the socket: TCP then pushes back on the peer
+    virtual void close() = 0;                     // now; what is queued is dropped
+    virtual void close_after_flush() = 0;         // write the queue, half-close, wait for the peer to end (3 s at most), close
+};
+
+struct upgrade_sink {
+    // All run on the loop thread of the engine, one at a time, and must not block.
+    std::function<void(std::shared_ptr<upgrade_io>)> on_open;      // first; before any byte is delivered
+    std::function<void(const char* data, std::size_t size)> on_bytes;
+    // `n` bytes that were handed to write() have gone out (for TLS: have been encrypted and written). Lets the owner keep a count of what is queued.
+    std::function<void(std::size_t n)> on_written;
+    std::function<void()> on_close;                                // exactly once, however the connection ends (not called when on_open was not)
+};
+
 struct async_job {
     std::string host;
     int port = 80;
@@ -119,6 +139,9 @@ struct async_job {
     std::string proxy_user, proxy_password; // SOCKS5 user/password authentication (RFC 1929); both empty = none
     // Stream the body to this sink; response::body stays empty and max_response_size does not apply.
     std::shared_ptr<body_sink> sink;
+    // The request asks to switch protocols (Upgrade): when the answer is 101, `sink->on_head` is called as for any answer and then the exchange
+    // ends (the done callback gets the 101 head) and the connection goes to this sink. Any other answer is an ordinary one. Needs `sink`.
+    std::shared_ptr<upgrade_sink> upgrade;
 };
 
 class async_http {

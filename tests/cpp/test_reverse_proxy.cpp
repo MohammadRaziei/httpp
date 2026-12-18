@@ -5,6 +5,7 @@
 #include "httpp/server.hpp"
 #include "internal/async_http.hpp"
 #include "local_server.hpp"
+#include "ws_test_client.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -371,4 +372,144 @@ UTEST(stream_async, the_producer_is_released_when_the_client_goes_away) {
     c.max_time(0.5);
     c.get("/a"); // a body that never ends: the client gives up and closes the connection
     ASSERT_TRUE(gone.wait_for(std::chrono::seconds(10)) == std::future_status::ready); // the server let go of the body function
+}
+
+// ---- WebSocket through the proxy ----
+
+namespace {
+
+constexpr unsigned op_text = 1, op_binary = 2, op_close = 8;
+
+httpp::ws_handler ws_echo() {
+    httpp::ws_handler h;
+    h.max_message = 4u << 20;
+    h.on_message = [](const httpp::websocket& ws, std::string_view m, bool binary) {
+        if (binary) ws.send_binary(m);
+        else ws.send_text(m);
+    };
+    return h;
+}
+
+} // namespace
+
+UTEST(reverse_proxy, a_websocket_goes_through_and_messages_are_echoed) {
+    testutil::local_server up([](httpp::server& s) { s.route_ws("/echo", ws_echo()); });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/api"); });
+    testutil::ws_client c(front.port);
+    const std::string head = c.handshake("/api/echo");
+    ASSERT_EQ(101, testutil::head_status(head));
+    ASSERT_TRUE(testutil::head_header(head, "Sec-WebSocket-Accept") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="); // the upstream's own, passed through
+    c.send_frame(op_text, "hello");
+    c.send_frame(op_binary, std::string("\x00\xff\x01", 3));
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_text && f.payload == "hello");
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_binary && f.payload == std::string("\x00\xff\x01", 3));
+}
+
+UTEST(reverse_proxy, what_the_upstream_sends_on_open_arrives_right_after_the_101) {
+    testutil::local_server up([](httpp::server& s) {
+        httpp::ws_handler h;
+        h.on_open = [](const httpp::websocket& ws) { ws.send_text("welcome"); };
+        s.route_ws("/hello", std::move(h));
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    ASSERT_EQ(101, testutil::head_status(c.handshake("/hello")));
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_text && f.payload == "welcome");
+}
+
+UTEST(reverse_proxy, a_big_websocket_message_goes_both_ways) {
+    testutil::local_server up([](httpp::server& s) { s.route_ws("/echo", ws_echo()); });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    ASSERT_EQ(101, testutil::head_status(c.handshake("/echo")));
+    std::string payload(3u << 20, 0);
+    for (std::size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<char>(i * 31 + 7);
+    c.send_frame(op_binary, payload);
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f, std::chrono::milliseconds(20000)));
+    ASSERT_TRUE(f.op == op_binary);
+    ASSERT_TRUE(f.payload == payload);
+}
+
+UTEST(reverse_proxy, the_closing_handshake_goes_through_and_both_connections_end) {
+    auto closed = std::make_shared<std::promise<unsigned>>();
+    auto closed_f = closed->get_future();
+    testutil::local_server up([&](httpp::server& s) {
+        auto h = ws_echo();
+        h.on_close = [closed](const httpp::websocket&, std::uint16_t code, std::string_view) { closed->set_value(code); };
+        s.route_ws("/echo", std::move(h));
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    ASSERT_EQ(101, testutil::head_status(c.handshake("/echo")));
+    c.send_frame(op_close, testutil::ws_close_body(1000, "bye"));
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_close); // the upstream's answer to the close frame
+    c.close_socket();
+    ASSERT_TRUE(closed_f.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    ASSERT_EQ(1000u, closed_f.get());
+}
+
+UTEST(reverse_proxy, a_client_that_drops_the_connection_ends_the_upstream_one) {
+    auto closed = std::make_shared<std::promise<unsigned>>();
+    auto closed_f = closed->get_future();
+    testutil::local_server up([&](httpp::server& s) {
+        auto h = ws_echo();
+        h.on_close = [closed](const httpp::websocket&, std::uint16_t code, std::string_view) { closed->set_value(code); };
+        s.route_ws("/echo", std::move(h));
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    {
+        testutil::ws_client c(front.port);
+        ASSERT_EQ(101, testutil::head_status(c.handshake("/echo")));
+        c.send_frame(op_text, "x");
+        testutil::ws_frame_in f;
+        ASSERT_TRUE(c.read_frame(f));
+    } // dropped without a close frame
+    ASSERT_TRUE(closed_f.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    ASSERT_EQ(1006u, closed_f.get());
+}
+
+UTEST(reverse_proxy, an_upstream_that_closes_ends_the_client_connection) {
+    testutil::local_server up([](httpp::server& s) {
+        httpp::ws_handler h;
+        h.on_open = [](const httpp::websocket& ws) { ws.close(1001, "going"); };
+        s.route_ws("/bye", std::move(h));
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    ASSERT_EQ(101, testutil::head_status(c.handshake("/bye")));
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_close);
+    c.send_frame(op_close, testutil::ws_close_body(1001));
+    ASSERT_TRUE(c.closed_by_peer(std::chrono::milliseconds(8000)));
+}
+
+UTEST(reverse_proxy, an_upstream_that_refuses_the_upgrade_is_an_ordinary_answer) {
+    testutil::local_server up([](httpp::server& s) {
+        httpp::ws_handler h;
+        h.on_handshake = [](std::shared_ptr<const httpp::server_request>, httpp::ws_acceptor a) { a.reject(403, "no ws for you"); };
+        s.route_ws("/ws", std::move(h));
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    c.send_raw(testutil::ws_client::upgrade_request("/ws"));
+    const std::string head = c.read_head();
+    ASSERT_EQ(403, testutil::head_status(head));
+}
+
+UTEST(reverse_proxy, an_upgrade_request_to_a_plain_route_is_answered_as_a_request) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    c.send_raw(testutil::ws_client::upgrade_request("/echo"));
+    const std::string head = c.read_head();
+    ASSERT_EQ(200, testutil::head_status(head)); // the upstream ignored the Upgrade: an ordinary answer, not a switch
 }

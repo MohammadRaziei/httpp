@@ -374,7 +374,7 @@ httpp::reverse_proxy("http://127.0.0.1:9000").timeout(30).mount(srv, "/api");
 ```
 
 `/api/users?x=1` is asked of the upstream as `/users?x=1`; a path in the upstream URL goes in front. Hop-by-hop headers are dropped, `X-Forwarded-For`, `-Proto` and `-Host` are set, an upstream that cannot
-be reached is a 502 and one that is too slow a 504. WebSocket and streaming of the request body are not proxied yet. See `include/httpp/reverse_proxy.hpp` and ADR-0141.
+be reached is a 502 and one that is too slow a 504. A WebSocket goes through too (a byte pipe in both directions, frames are not parsed). Streaming of the request body is not done yet. See `include/httpp/reverse_proxy.hpp` and ADR-0141.
 
 Lists folders, opens text and images, downloads files; nothing can be written, renamed or deleted. The folder you give is a ceiling:
 `..`, absolute paths and symlinks that leave it are refused, dotfiles are hidden (404 too) unless `show_hidden=True` / `--hidden`, `show_dates=False` / `--no-dates` removes every file time (the Modified column, `mtime`, `Last-Modified`, `ETag`, ZIP dates), and html, svg and

@@ -1,8 +1,10 @@
 #include "httpp/reverse_proxy.hpp"
 
 #include "internal/async_http.hpp"
+#include "internal/async_server.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <memory>
@@ -14,6 +16,13 @@
 #include <vector>
 
 namespace httpp {
+
+namespace detail {
+struct proxy_access {
+    static void upgrade(const responder& rsp, std::vector<std::pair<std::string, std::string>> headers, std::shared_ptr<tunnel> t) { rsp.upgrade(std::move(headers), std::move(t)); }
+};
+} // namespace detail
+
 namespace {
 
 using headers_t = std::vector<std::pair<std::string, std::string>>;
@@ -174,11 +183,137 @@ struct channel_guard {
     ~channel_guard() { ch->cancel(); }
 };
 
+// An Upgrade (WebSocket) request that the upstream accepted: from the 101 on, the two connections are one byte stream. The proxy does not read
+// frames, so it carries any protocol that upgrades, extensions included. The client's side is a tunnel of the server (its I/O thread), the
+// upstream's side a pipe of the proxy engine (its loop thread); each pushes to the other's thread. Back-pressure both ways: when more than `high`
+// bytes wait to go out on one side, the other side stops reading its socket until the queue is down to `low`.
+class upgrade_pipe : public detail::tunnel, public std::enable_shared_from_this<upgrade_pipe> {
+public:
+    static constexpr std::size_t high = 1u << 20, low = 256u << 10;
+
+    std::shared_ptr<detail::upgrade_sink> make_sink() {
+        auto sink = std::make_shared<detail::upgrade_sink>();
+        sink->on_open = [self = shared_from_this()](std::shared_ptr<detail::upgrade_io> io) { self->up_open(std::move(io)); };
+        sink->on_bytes = [self = shared_from_this()](const char* d, std::size_t n) { self->up_bytes(d, n); };
+        sink->on_written = [self = shared_from_this()](std::size_t n) { self->up_written(n); };
+        sink->on_close = [self = shared_from_this()] { self->up_close(); };
+        return sink;
+    }
+
+    // ---- the client's side: the server's I/O thread ----
+    void on_open(detail::tunnel_io& io, detail::tunnel_post_fn post) override {
+        std::string held;
+        bool gone;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            post_ = std::move(post);
+            held = std::move(pending_down_);
+            pending_down_.clear();
+            gone = up_gone_;
+        }
+        if (!held.empty()) io.write(std::move(held));
+        if (gone) io.close_after_flush();
+    }
+    void on_bytes(detail::tunnel_io& io, const char* data, std::size_t n) override {
+        std::shared_ptr<detail::upgrade_io> up;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            up = up_;
+            if (!up) pending_up_.append(data, n); // the upstream's pipe is not open yet
+        }
+        up_queued_ += n;
+        if (up) up->write(std::string(data, n));
+        if (up_queued_ > high && !down_paused_.exchange(true)) io.pause_reading(true);
+        if (up_queued_ <= low && down_paused_.exchange(false)) io.pause_reading(false); // it drained meanwhile
+    }
+    void on_written(detail::tunnel_io&, std::size_t n) override {
+        down_queued_ -= n;
+        if (down_queued_ <= low && up_paused_.exchange(false)) {
+            std::shared_ptr<detail::upgrade_io> up;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                up = up_;
+            }
+            if (up) up->pause_reading(false);
+        }
+    }
+    void on_close() override { // the client is gone: what it sent is still delivered, then the upstream is closed
+        std::shared_ptr<detail::upgrade_io> up;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            down_gone_ = true;
+            up = up_;
+        }
+        if (up) up->close_after_flush();
+    }
+
+private:
+    // ---- the upstream's side: the proxy engine's loop thread ----
+    void up_open(std::shared_ptr<detail::upgrade_io> io) {
+        std::string held;
+        bool gone;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            up_ = io;
+            held = std::move(pending_up_);
+            pending_up_.clear();
+            gone = down_gone_;
+        }
+        if (!held.empty()) io->write(std::move(held));
+        if (gone) io->close_after_flush();
+    }
+    void up_bytes(const char* data, std::size_t n) {
+        detail::tunnel_post_fn post;
+        std::shared_ptr<detail::upgrade_io> up;
+        down_queued_ += n;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            up = up_;
+            post = post_;
+            if (!post) pending_down_.append(data, n); // the client's tunnel is not open yet
+        }
+        if (post) post([d = std::string(data, n)](detail::tunnel_io& io) mutable { io.write(std::move(d)); });
+        if (!up) return;
+        if (down_queued_ > high && !up_paused_.exchange(true)) up->pause_reading(true);
+        if (down_queued_ <= low && up_paused_.exchange(false)) up->pause_reading(false); // it drained meanwhile
+    }
+    void up_written(std::size_t n) {
+        up_queued_ -= n;
+        if (up_queued_ <= low && down_paused_.exchange(false)) {
+            detail::tunnel_post_fn post;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                post = post_;
+            }
+            if (post) post([](detail::tunnel_io& io) { io.pause_reading(false); });
+        }
+    }
+    void up_close() { // the upstream is gone: what it sent is still delivered, then the client is closed
+        detail::tunnel_post_fn post;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            up_gone_ = true;
+            up_.reset(); // the pipe and the engine's object held each other
+            post = post_;
+        }
+        if (post) post([](detail::tunnel_io& io) { io.close_after_flush(); });
+    }
+
+    std::mutex mu_;
+    detail::tunnel_post_fn post_;                 // set when the client's tunnel opens
+    std::shared_ptr<detail::upgrade_io> up_;      // set when the upstream's pipe opens
+    std::string pending_up_, pending_down_;       // what came before the other side was open
+    bool down_gone_ = false, up_gone_ = false;
+    std::atomic<std::size_t> up_queued_{0}, down_queued_{0};   // bytes handed to the upstream / to the client and not yet written
+    std::atomic<bool> down_paused_{false}, up_paused_{false};  // the client's / the upstream's reading is stopped
+};
+
 struct exchange_state {
     responder rsp;
     std::shared_ptr<channel> ch = std::make_shared<channel>();
     std::mutex mu;
     bool head_sent = false;
+    bool upgraded = false; // the answer was a 101: the connections are a pipe now
 };
 
 void send_error(responder& rsp, int status, const char* text) {
@@ -211,7 +346,7 @@ bool has_dot_segment(const std::string& path) {
 }
 
 // The request to the upstream: same method and body, the client's headers less what belongs to one connection, plus the forwarding headers.
-bool build_job(const settings& cfg, const server_request& req, detail::async_job& job) {
+bool build_job(const settings& cfg, const server_request& req, detail::async_job& job, bool& wants_upgrade) {
     // The target as sent, less the mount point: it starts with '/' or '?' (or is empty) when the prefix matched whole segments.
     if (req.target.compare(0, cfg.prefix.size(), cfg.prefix) != 0) return false;
     std::string rest = req.target.substr(cfg.prefix.size());
@@ -233,6 +368,11 @@ bool build_job(const settings& cfg, const server_request& req, detail::async_job
     job.auto_decode = false;
 
     const std::vector<std::string> named = connection_tokens(req.headers);
+    // An Upgrade request (WebSocket): Connection and Upgrade go on, as the one thing about this hop that the upstream has to hear.
+    std::string upgrade_value;
+    for (const auto& [name, value] : req.headers)
+        if (ieq(name, "Upgrade")) upgrade_value = value;
+    wants_upgrade = ieq(req.method, "GET") && !upgrade_value.empty() && std::find(named.begin(), named.end(), "upgrade") != named.end();
     std::string forwarded_for;
     for (const auto& [name, value] : req.headers) {
         if (dropped(name, named)) continue;
@@ -244,6 +384,11 @@ bool build_job(const settings& cfg, const server_request& req, detail::async_job
     }
     if (!req.client_ip.empty()) forwarded_for += (forwarded_for.empty() ? "" : ", ") + req.client_ip;
     if (!forwarded_for.empty()) job.headers.emplace_back("X-Forwarded-For", std::move(forwarded_for));
+    if (wants_upgrade) {
+        job.headers.emplace_back("Connection", "Upgrade");
+        job.headers.emplace_back("Upgrade", upgrade_value);
+        job.keep_alive = false; // this connection will not serve another request
+    }
     job.headers.emplace_back("X-Forwarded-Proto", req.scheme());
     if (const std::string host = req.header("Host"); !host.empty()) job.headers.emplace_back("X-Forwarded-Host", host);
     return true;
@@ -272,13 +417,28 @@ bool build_head(const response& head, const std::shared_ptr<channel>& ch, respon
 
 void handle(const std::shared_ptr<const settings>& cfg, const server_request& req, responder rsp) {
     detail::async_job job;
-    if (!build_job(*cfg, req, job)) return send_error(rsp, 400, "Bad Request");
+    bool wants_upgrade = false;
+    if (!build_job(*cfg, req, job, wants_upgrade)) return send_error(rsp, 400, "Bad Request");
 
     auto st = std::make_shared<exchange_state>();
     st->rsp = rsp;
+    std::shared_ptr<upgrade_pipe> pipe;
+    if (wants_upgrade) {
+        pipe = std::make_shared<upgrade_pipe>();
+        job.upgrade = pipe->make_sink();
+    }
 
     auto sink = std::make_shared<detail::body_sink>();
-    sink->on_head = [st](const response& head) {
+    sink->on_head = [st, pipe](const response& head) {
+        if (head.status == 101 && pipe) { // the upstream switched protocols, as asked: its head goes back as it is, then the bytes
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->head_sent = true;
+                st->upgraded = true;
+            }
+            detail::proxy_access::upgrade(st->rsp, head.headers, pipe);
+            return detail::body_sink::verdict::stream;
+        }
         response out;
         if (!build_head(head, st->ch, out)) {
             {
@@ -300,11 +460,13 @@ void handle(const std::shared_ptr<const settings>& cfg, const server_request& re
     job.sink = std::move(sink);
 
     proxy_engine().submit(std::move(job), [st](response r) {
-        bool sent;
+        bool sent, upgraded;
         {
             std::lock_guard<std::mutex> lk(st->mu);
             sent = st->head_sent;
+            upgraded = st->upgraded;
         }
+        if (upgraded) return; // the pipe has the connections; it ends them
         if (sent) return st->ch->finish(r.error == error_kind::none);
         if (r.error == error_kind::canceled) return;
         if (r.error == error_kind::timeout) return send_error(st->rsp, 504, "Gateway Timeout");
