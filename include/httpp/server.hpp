@@ -55,6 +55,9 @@ struct form_data {
 struct server_request {
     std::string method;
     std::string path;
+    // The request target as it came on the wire: the path still percent-encoded, then "?" and the query as sent ("/a%20b?x=1"). `path` and
+    // `query` are this, decoded. An absolute-form target ("http://host/a") is cut to its path and query. Use it to pass a request on unchanged.
+    std::string target;
     std::string body;
     // Repeated names are kept (in wire order), like response::headers.
     std::vector<std::pair<std::string, std::string>> headers;
@@ -184,6 +187,7 @@ private:
 };
 
 class directory;
+class reverse_proxy;
 class forwarded_headers;
 class server_stopper;
 
@@ -375,10 +379,14 @@ public:
 
 private:
     friend class directory;
+    friend class reverse_proxy;
     friend class forwarded_headers;
     friend class server_stopper;
     // Runs on every request right after it is parsed and before any hook, on the thread that parses it; one per server (a second replaces it).
     void request_rewrite(std::function<void(server_request&)> rewrite);
+    // Hands every request under `prefix` (matched on the path as sent, so "/api" covers "/api" and "/api/x", not "/apix") to `h`, whatever
+    // the method, when no route matches it. The longest prefix wins; "" or "/" is the whole site.
+    void forward(std::string prefix, async_handler h);
     struct impl;
     std::shared_ptr<impl> impl_;
 };

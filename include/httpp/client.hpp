@@ -83,6 +83,15 @@ struct response {
     // true, or return false when the body is complete (a non-empty `chunk` returned together with
     // false is still sent).
     std::function<bool(std::size_t offset, std::string& chunk)> stream;
+    // Like `stream`, for a body that comes from something that waits (another server, a queue): no thread is held while it waits. Instead of
+    // being called for a piece and returning it, the function is called, on an I/O thread, to START the next piece, and must not block; it
+    // calls `piece(data, more, failed)` exactly once, from any thread, when the piece is ready. `more` false ends the body (the piece given
+    // with it is still sent); `failed` drops the connection, so the client sees a cut-off body and not a finished one. It is asked for a
+    // piece only when the previous one is on its way, so what it holds is bounded by one piece. The function is destroyed when the
+    // response is over or the client has gone: that is the signal to stop producing. Not used together with `file` or `stream`; the answer
+    // is never compressed. `stream_length` is the body's size when it is known (then Content-Length is sent), else -1 (chunked).
+    std::function<void(std::function<void(std::string data, bool more, bool failed)> piece)> stream_async;
+    long long stream_length = -1;
     // If set, runs once on a worker thread after the answer has been written to the connection (or the
     // connection failed while writing it): the place for work the client should not wait for (an email, a log
     // line, a cache refresh). The client already has its answer, so nothing it throws can reach it: a throw is

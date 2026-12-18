@@ -7,6 +7,13 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+### Added
+
+- **`httpp::reverse_proxy` (`httpp/reverse_proxy.hpp`; ADR-0141).** A mountable part that passes the requests under a base path to another HTTP server and streams its answers back, with back-pressure
+  (Server-Sent Events and big downloads work): `httpp::reverse_proxy("http://127.0.0.1:9000").timeout(30).mount(server, "/api")`. Hop-by-hop headers are not passed on, `X-Forwarded-For/Proto/Host` are set,
+  502 and 504 answer an upstream that cannot be reached or is too slow. Routes of the server win over it. No WebSocket, no request-body streaming yet.
+- **`response::stream_async` / `stream_length`:** a response body made by something that waits (no pool thread is held); **`server_request::target`:** the raw request target.
+
 ## [0.11.2] - 2026-12-16
 
 ### Added

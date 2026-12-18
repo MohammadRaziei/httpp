@@ -820,7 +820,19 @@ struct async_http::impl {
                 }
                 self->got_bytes = true;
                 if (!self->feed_parser(r.data.data(), r.data.size())) return;
+                if (self->streaming && self->job.sink->hold) return self->hold_read();
                 self->read();
+            });
+        }
+
+        // The sink asked to decide when the next read happens (body_sink::hold). Resuming posts to the loop thread, so it may come from any thread.
+        void hold_read() {
+            job.sink->hold([self = shared_from_this()](bool go_on) {
+                asio::post(self->owner.io, [self, go_on] {
+                    if (self->finished) return;
+                    if (!go_on) return self->fail(error_kind::canceled, "stopped by the body sink");
+                    self->read();
+                });
             });
         }
 

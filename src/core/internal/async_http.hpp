@@ -59,6 +59,12 @@ struct body_sink {
     // A chunk of the body exactly as the server sent it (not gzip/deflate decoded). False stops the exchange
     // with error_kind::canceled. The next chunk is read only after this returns: that is the back-pressure.
     std::function<bool(const char* data, std::size_t size)> on_data;
+    // Optional: pause the exchange between reads without blocking the loop thread (a proxy that can only take the next piece when its own
+    // client has taken the last one). Called on the loop thread after the bytes of each read were given to on_data; the engine does not read
+    // again until `resume(true)` is called, from any thread, exactly once. `resume(false)` ends the exchange with error_kind::canceled.
+    // Dropping `resume` without calling it leaves the exchange waiting (until its deadline, if it has one). No per-step timeout runs while
+    // the exchange is paused.
+    std::function<void(std::function<void(bool go_on)> resume)> hold;
 };
 
 // One pass over a request body that is not held in memory (ADR-0113): the bytes of a file, or a multipart body made of text and files.

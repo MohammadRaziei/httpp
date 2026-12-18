@@ -293,6 +293,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
 
     struct stream_state {
         std::function<bool(std::string&)> next;
+        std::function<void(std::function<void(std::string, bool, bool)>)> next_async; // instead of `next`: see wire_response
         long long length = -1;
         long long sent = 0;
         bool chunked = false;
@@ -939,7 +940,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         }
         const bool bodyless = req_head || r.status < 200 || r.status == 204 || r.status == 304;
         bool keep = req_keep && remaining > 1 && !r.close && !srv.closing && !srv.draining;
-        const bool streaming = static_cast<bool>(r.next);
+        const bool streaming = static_cast<bool>(r.next) || static_cast<bool>(r.next_async);
         bool chunked = false;
         if (streaming && r.length < 0 && !bodyless) {
             if (req_minor >= 1) chunked = true;
@@ -1006,6 +1007,7 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
 #endif
         stream = std::make_shared<stream_state>();
         stream->next = std::move(r.next);
+        stream->next_async = std::move(r.next_async);
         stream->length = r.length;
         stream->chunked = chunked;
         stream->keep = keep;
@@ -1118,6 +1120,17 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     void fetch(const std::shared_ptr<stream_state>& st) {
         auto self = shared_from_this();
         auto post = srv.poster_;
+        if (st->next_async) {
+            // No thread waits for the piece: the producer calls back when it has one. The callback holds the stream weakly, so a connection
+            // that closes meanwhile releases the producer (the destruction of next_async is its signal to stop) instead of the callback keeping it.
+            std::weak_ptr<stream_state> weak = st;
+            st->next_async([self, weak, post](std::string piece, bool more, bool failed) {
+                post->post([self, weak, piece = std::move(piece), more, failed]() mutable {
+                    if (auto live = weak.lock()) self->fetched(live, std::move(piece), more, failed);
+                });
+            });
+            return;
+        }
         const bool queued = srv.run_blocking([self, st, post] {
             std::string piece;
             bool more = false, failed = false;

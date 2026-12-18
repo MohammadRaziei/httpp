@@ -69,6 +69,11 @@ struct wire_response {
     // the response: the connection is dropped, never ended cleanly. `length` is the total size if
     // known (then Content-Length is sent), else -1 (chunked).
     std::function<bool(std::string&)> next;
+    // Streaming body made without a thread waiting for it: instead of `next`. Called on the loop thread, one call at a time, and must not
+    // block. It starts producing the next piece and calls `piece(data, more, failed)` once, from any thread, when it is ready (the same
+    // meaning as `next`: `more` false ends the body, `failed` drops the connection). The function is destroyed when the response is over or
+    // the connection is gone, which is the producer's signal to stop. Unlike `next` it is never used for a file, so `file` has no fallback.
+    std::function<void(std::function<void(std::string piece, bool more, bool failed)> piece)> next_async;
     long long length = -1;
     // A file body that the engine may send without reading it: sendfile(2), ADR-0116. `handle` is an open file descriptor that `owner`
     // keeps open, `offset` is where the body starts in it, and `length` (above, >= 0) is how many bytes. The engine uses it only on Linux, macOS and Windows, on

@@ -457,6 +457,18 @@ struct server::impl {
         key.append(num, std::to_chars(num, num + sizeof num, count).ptr);
     }
     std::vector<mount_entry> mounts;
+    // Whole subtrees handed to an async handler for every method (reverse_proxy). A route that matches wins; the longest prefix wins among these.
+    struct forward_entry {
+        std::string prefix; // "" = the root
+        route_entry route;
+    };
+    std::vector<forward_entry> forwards;
+    const route_entry* forward_for(const std::string& raw_path) const {
+        const forward_entry* best = nullptr;
+        for (const auto& f : forwards)
+            if (under_prefix(raw_path, f.prefix) && (!best || f.prefix.size() > best->prefix.size())) best = &f;
+        return best ? &best->route : nullptr;
+    }
     std::size_t pool_base = std::max<std::size_t>(8, std::thread::hardware_concurrency());
     std::size_t pool_max = 0; // 0 = 4 x base
     std::chrono::microseconds pool_grow_after{500};
@@ -563,6 +575,7 @@ struct server::impl {
         }
         if (target.empty() || (target[0] != '/' && std::string_view(target) != "*")) { hr.target = std::move(target); return false; }
         const std::size_t q = target.find('?');
+        req.target = target;
         raw_path = target.substr(0, q);
         req.path = percent_decode(raw_path, false);
         if (req.path.find('\0') != std::string::npos) return false;
@@ -590,7 +603,7 @@ struct server::impl {
             if (ieq(w.headers[i].first, "Content-Type")) { ++ct_count; ct_last = i; }
         }
         if (ct_count == 0) {
-            w.headers.emplace_back("Content-Type", "text/plain");
+            if (!res.stream_async) w.headers.emplace_back("Content-Type", "text/plain"); // a passed-on answer without one has none
         } else if (ct_count == 1) {
             if (ct_last + 1 != w.headers.size()) {
                 auto moved = std::move(w.headers[ct_last]);
@@ -626,6 +639,9 @@ struct server::impl {
                 pos += got;
                 return pos < end;
             };
+        } else if (res.stream_async) {
+            w.next_async = std::move(res.stream_async);
+            w.length = res.stream_length;
         } else if (res.stream) {
             auto gen = std::make_shared<std::function<bool(std::size_t, std::string&)>>(std::move(res.stream));
             w.next = [gen, offset = std::size_t(0)](std::string& piece) mutable {
@@ -693,7 +709,7 @@ struct server::impl {
         detail::wire_response w;
         try {
             if (res.status <= 0) res.status = 200;
-            if (c->error && res.status >= 400 && res.body.empty() && res.file.empty() && !res.stream) {
+            if (c->error && res.status >= 400 && res.body.empty() && res.file.empty() && !res.stream && !res.stream_async) {
                 // Only errors the server made itself (no body yet) are ours to dress up.
                 response dressed;
                 dressed.status = res.status;
@@ -1156,6 +1172,7 @@ struct server::impl {
             const std::string method = std::string_view(req->method) == "HEAD" ? "GET" : req->method; // HEAD runs the GET route; the engine drops the body
             r = match(method, pr.raw_path, req->path_params);
         }
+        if (!r) r = forward_for(pr.raw_path);
         if (!r) {
             response nf;
             nf.status = 404;
@@ -1305,6 +1322,7 @@ server server::clone() const {
     to.index = from.index; // positions in `routes`, which keeps its order
     to.io_route_count = from.io_route_count;
     to.mounts = from.mounts;
+    to.forwards = from.forwards;
     to.pool_base = from.pool_base;
     to.pool_max = from.pool_max;
     to.pool_grow_after = from.pool_grow_after;
@@ -1464,6 +1482,16 @@ server& server::compression(std::size_t min_size, int level) & {
 server& server::async_timeout(int seconds) & {
     impl_->async_timeout = seconds < 0 ? 0 : seconds;
     return *this;
+}
+
+void server::forward(std::string prefix, async_handler h) {
+    route_entry r;
+    r.ah = std::move(h);
+    while (!prefix.empty() && prefix.back() == '/') prefix.pop_back(); // "/" -> "" (the root)
+    for (auto& f : impl_->forwards) {
+        if (f.prefix == prefix) { f.route = std::move(r); return; } // the same place again: the later one replaces the earlier
+    }
+    impl_->forwards.push_back({std::move(prefix), std::move(r)});
 }
 
 void server::serve_directory(const std::string& mount_path, const std::string& local_dir) {

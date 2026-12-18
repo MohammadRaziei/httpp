@@ -82,7 +82,7 @@ void response_compression::configure(std::size_t min_size, int level) {
 }
 
 void response_compression::apply(const server_request& req, response& res) const {
-    if (!enabled() || res.body.size() < min_size_ || !res.file.empty() || res.stream) return;
+    if (!enabled() || res.body.size() < min_size_ || !res.file.empty() || res.stream || res.stream_async) return;
     if (res.status < 200 || res.status == 204 || res.status == 206 || res.status == 304) return;
     if (find_header(res, "Content-Encoding") || find_header(res, "Content-Range")) return;
     const std::string* type = find_header(res, "Content-Type");

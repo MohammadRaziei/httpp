@@ -1,0 +1,374 @@
+// httpp::reverse_proxy (ADR-0141) and the pieces it stands on: response::stream_async, server_request::target, server::forward.
+#include "utest/utest.h"
+#include "httpp/client.hpp"
+#include "httpp/reverse_proxy.hpp"
+#include "httpp/server.hpp"
+#include "internal/async_http.hpp"
+#include "local_server.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr std::size_t big = 6 * 1024 * 1024;
+
+// True when `fn` throws std::invalid_argument.
+template <class F>
+bool rejects(F fn) {
+    try { fn(); } catch (const std::invalid_argument&) { return true; } catch (...) {}
+    return false;
+}
+
+std::string header_of(const httpp::response& r, const std::string& name) {
+    for (const auto& [k, v] : r.headers) {
+        if (k.size() != name.size()) continue;
+        bool same = true;
+        for (std::size_t i = 0; i < k.size(); ++i) same = same && std::tolower(static_cast<unsigned char>(k[i])) == std::tolower(static_cast<unsigned char>(name[i]));
+        if (same) return v;
+    }
+    return "";
+}
+
+// What the upstream says it was asked, one line each: the proxy tests read it back.
+std::string describe(const httpp::server_request& req) {
+    std::string out = req.method + " " + req.target + "\n";
+    for (const char* name : {"Host", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Custom", "Connection", "X-Secret", "Keep-Alive", "TE", "Upgrade"})
+        out += std::string(name) + ": " + req.header(name) + "\n";
+    out += "body: " + req.body;
+    return out;
+}
+
+void upstream_routes(httpp::server& s) {
+    auto echo = [](const httpp::server_request& req, httpp::response& res) {
+        res.status = 200;
+        res.headers.emplace_back("X-Upstream", "yes");
+        res.headers.emplace_back("Keep-Alive", "timeout=1"); // the engine drops Connection itself, so a header of the fixed list stands for "one connection's"
+        res.headers.emplace_back("Content-Type", "text/x-echo");
+        res.body = describe(req);
+    };
+    s.get("/echo", echo);
+    s.post("/echo", echo);
+    s.put("/echo", echo);
+    s.get("/v1/echo", echo);
+    s.get("/missing", [](const httpp::server_request&, httpp::response& res) {
+        res.status = 404;
+        res.body = "not here";
+    });
+    s.get("/redirect", [](const httpp::server_request&, httpp::response& res) { res.redirect("/echo", 302); });
+    s.get("/big", [](const httpp::server_request&, httpp::response& res) {
+        res.status = 200;
+        res.body.assign(big, 'q');
+    });
+    s.get("/gz", [](const httpp::server_request&, httpp::response& res) {
+        res.status = 200;
+        res.headers.emplace_back("Content-Encoding", "gzip");
+        res.body = "these bytes are not gzip, and the proxy must not touch them";
+    });
+    s.get("/slow", [](const httpp::server_request&, httpp::response& res) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        res.body = "late";
+    });
+    s.get("/pieces", [](const httpp::server_request&, httpp::response& res) {
+        res.status = 200;
+        res.headers.emplace_back("Content-Type", "text/event-stream");
+        int sent = 0;
+        res.stream = [sent](std::size_t, std::string& chunk) mutable {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            chunk = "piece" + std::to_string(sent) + ";";
+            return ++sent < 4;
+        };
+    });
+}
+
+} // namespace
+
+UTEST(reverse_proxy, the_request_goes_to_the_upstream_without_the_mount_point_and_the_answer_comes_back) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/api"); });
+    httpp::client c(front.url());
+    auto r = c.get("/api/echo?a=1&b=x%20y", {{"X-Custom", "hello"}});
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(std::string(header_of(r, "X-Upstream")) == "yes");
+    ASSERT_TRUE(std::string(header_of(r, "Content-Type")) == "text/x-echo");
+    ASSERT_TRUE(r.body.find("GET /echo?a=1&b=x%20y\n") == 0); // the query goes on exactly as it was sent
+    ASSERT_TRUE(r.body.find("X-Custom: hello\n") != std::string::npos);
+    ASSERT_TRUE(r.body.find("Host: 127.0.0.1:" + std::to_string(up.port) + "\n") != std::string::npos); // the upstream's own
+}
+
+UTEST(reverse_proxy, the_mount_point_itself_is_the_root_of_the_upstream) {
+    testutil::local_server up([](httpp::server& s) {
+        s.get("/", [](const httpp::server_request& req, httpp::response& res) { res.body = "root " + req.target; });
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/api"); });
+    httpp::client c(front.url());
+    ASSERT_TRUE(std::string(c.get("/api").body) == "root /");
+    ASSERT_TRUE(std::string(c.get("/api/").body) == "root /");
+}
+
+UTEST(reverse_proxy, a_path_in_the_upstream_url_goes_in_front) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url("/v1")).mount(s, "/api"); });
+    httpp::client c(front.url());
+    auto r = c.get("/api/echo");
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(r.body.find("GET /v1/echo\n") == 0);
+}
+
+UTEST(reverse_proxy, a_body_and_the_method_are_passed_on) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/api"); });
+    httpp::client c(front.url());
+    auto post = c.post("/api/echo", "name=ada", "application/x-www-form-urlencoded");
+    ASSERT_EQ(200, post.status);
+    ASSERT_TRUE(post.body.find("POST /echo\n") == 0);
+    ASSERT_TRUE(post.body.find("body: name=ada") != std::string::npos);
+    auto put = c.put("/api/echo", "{\"a\":1}", "application/json");
+    ASSERT_TRUE(put.body.find("PUT /echo\n") == 0);
+    ASSERT_TRUE(put.body.find("body: {\"a\":1}") != std::string::npos);
+}
+
+UTEST(reverse_proxy, the_forwarding_headers_are_set_and_the_clients_own_are_not_trusted_for_proto_and_host) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    auto r = c.get("/echo", {{"X-Forwarded-For", "203.0.113.9"}, {"X-Forwarded-Proto", "https"}, {"X-Forwarded-Host", "evil.example"}});
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(r.body.find("X-Forwarded-For: 203.0.113.9, 127.0.0.1\n") != std::string::npos); // the client's address is appended
+    ASSERT_TRUE(r.body.find("X-Forwarded-Proto: http\n") != std::string::npos);
+    ASSERT_TRUE(r.body.find("X-Forwarded-Host: 127.0.0.1:" + std::to_string(front.port) + "\n") != std::string::npos);
+}
+
+UTEST(reverse_proxy, preserve_host_sends_the_clients_host_to_the_upstream) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).preserve_host(true).mount(s, "/"); });
+    httpp::client c(front.url());
+    auto r = c.get("/echo");
+    ASSERT_TRUE(r.body.find("Host: 127.0.0.1:" + std::to_string(front.port) + "\n") != std::string::npos);
+}
+
+UTEST(reverse_proxy, hop_by_hop_headers_and_the_ones_connection_names_are_not_passed_on) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    auto r = c.get("/echo", {{"Connection", "X-Secret, keep-alive"}, {"X-Secret", "token"}, {"Keep-Alive", "timeout=5"}, {"TE", "trailers"}, {"Upgrade", "h2c"}});
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(r.body.find("X-Secret: \n") != std::string::npos);
+    ASSERT_TRUE(r.body.find("Keep-Alive: \n") != std::string::npos);
+    ASSERT_TRUE(r.body.find("TE: \n") != std::string::npos);
+    ASSERT_TRUE(r.body.find("Upgrade: \n") != std::string::npos);
+    ASSERT_TRUE(header_of(r, "Keep-Alive").empty()); // and the same way back
+}
+
+UTEST(reverse_proxy, status_codes_and_redirects_pass_through_untouched) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    auto missing = c.get("/missing");
+    ASSERT_EQ(404, missing.status);
+    ASSERT_TRUE(std::string(missing.body) == "not here");
+    auto redirect = c.get("/redirect");
+    ASSERT_EQ(302, redirect.status); // not followed: the client sees it
+    ASSERT_TRUE(std::string(header_of(redirect, "Location")) == "/echo");
+    auto head = c.head("/echo");
+    ASSERT_EQ(200, head.status);
+    ASSERT_TRUE(head.body.empty());
+    ASSERT_TRUE(std::string(header_of(head, "X-Upstream")) == "yes");
+}
+
+UTEST(reverse_proxy, a_big_body_arrives_whole) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    auto r = c.get("/big");
+    ASSERT_EQ(200, r.status);
+    ASSERT_EQ(big, r.body.size());
+    ASSERT_TRUE(r.body.find_first_not_of('q') == std::string::npos);
+}
+
+UTEST(reverse_proxy, a_compressed_answer_stays_compressed) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    c.auto_compression(false);
+    auto r = c.get("/gz");
+    ASSERT_TRUE(std::string(header_of(r, "Content-Encoding")) == "gzip");
+    ASSERT_TRUE(std::string(r.body) == "these bytes are not gzip, and the proxy must not touch them");
+}
+
+UTEST(reverse_proxy, a_chunked_answer_goes_back_piece_by_piece_and_the_head_does_not_wait_for_the_body) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+
+    using httpp::detail::async_http;
+    using httpp::detail::body_sink;
+    async_http eng;
+    std::mutex mu;
+    std::string body;
+    std::chrono::steady_clock::time_point head_at{}, end_at{};
+    int status = 0;
+    auto sink = std::make_shared<body_sink>();
+    sink->on_head = [&](const httpp::response& h) {
+        std::lock_guard<std::mutex> lk(mu);
+        status = h.status;
+        head_at = std::chrono::steady_clock::now();
+        return body_sink::verdict::stream;
+    };
+    sink->on_data = [&](const char* d, std::size_t n) {
+        std::lock_guard<std::mutex> lk(mu);
+        body.append(d, n);
+        return true;
+    };
+    httpp::detail::async_job job;
+    job.host = "127.0.0.1";
+    job.port = front.port;
+    job.target = "/pieces";
+    job.sink = sink;
+    auto p = std::make_shared<std::promise<httpp::response>>();
+    auto done = p->get_future();
+    const auto start = std::chrono::steady_clock::now();
+    eng.submit(std::move(job), [p](httpp::response r) { p->set_value(std::move(r)); });
+    ASSERT_TRUE(done.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    end_at = std::chrono::steady_clock::now();
+    auto r = done.get();
+    ASSERT_TRUE(r.error == httpp::error_kind::none);
+    ASSERT_EQ(200, status);
+    ASSERT_TRUE(std::string(body) == "piece0;piece1;piece2;piece3;");
+    // The body takes about 600 ms to be produced; the head went out well before the end of it.
+    ASSERT_TRUE(head_at - start < std::chrono::milliseconds(400));
+    ASSERT_TRUE(end_at - head_at > std::chrono::milliseconds(300));
+}
+
+UTEST(reverse_proxy, an_upstream_that_cannot_be_reached_is_a_502) {
+    int dead_port = 0;
+    {
+        testutil::local_server gone([](httpp::server&) {});
+        dead_port = gone.port;
+    }
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy("http://127.0.0.1:" + std::to_string(dead_port)).mount(s, "/"); });
+    httpp::client c(front.url());
+    ASSERT_EQ(502, c.get("/x").status);
+}
+
+UTEST(reverse_proxy, an_upstream_that_answers_too_late_is_a_504) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).timeout(0.3).mount(s, "/"); });
+    httpp::client c(front.url());
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_EQ(504, c.get("/slow").status);
+    ASSERT_TRUE(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(1400));
+}
+
+UTEST(reverse_proxy, a_route_of_the_server_wins_over_the_proxy_and_the_longest_mount_wins_among_proxies) {
+    testutil::local_server a([](httpp::server& s) {
+        s.get("/x", [](const httpp::server_request&, httpp::response& res) { res.body = "from a"; });
+    });
+    testutil::local_server b([](httpp::server& s) {
+        s.get("/x", [](const httpp::server_request&, httpp::response& res) { res.body = "from b"; });
+    });
+    testutil::local_server front([&](httpp::server& s) {
+        s.get("/api/local", [](const httpp::server_request&, httpp::response& res) { res.body = "local"; });
+        httpp::reverse_proxy(a.url()).mount(s, "/api");
+        httpp::reverse_proxy(b.url()).mount(s, "/api/b");
+    });
+    httpp::client c(front.url());
+    ASSERT_TRUE(std::string(c.get("/api/local").body) == "local");
+    ASSERT_TRUE(std::string(c.get("/api/x").body) == "from a");
+    ASSERT_TRUE(std::string(c.get("/api/b/x").body) == "from b");
+    ASSERT_EQ(404, c.get("/other").status); // outside every mount: the server's own 404
+    ASSERT_EQ(404, c.get("/apix/x").status); // "/apix" is not under "/api"
+}
+
+UTEST(reverse_proxy, a_dot_dot_segment_is_refused) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url("/v1")).mount(s, "/api"); });
+    httpp::client c(front.url());
+    ASSERT_EQ(400, c.get("/api/%2e%2e/echo").status);
+    ASSERT_EQ(400, c.get("/api/a/%2E%2E/%2e%2e/echo").status);
+}
+
+UTEST(reverse_proxy, settings_are_checked) {
+    ASSERT_TRUE(rejects([] { httpp::reverse_proxy p("ftp://example.com"); }));
+    ASSERT_TRUE(rejects([] { httpp::reverse_proxy p("nonsense"); }));
+    ASSERT_TRUE(rejects([] { httpp::reverse_proxy p("http://user:pw@example.com"); }));
+    ASSERT_TRUE(rejects([] { httpp::reverse_proxy p("http://example.com/?q=1"); }));
+    httpp::reverse_proxy p("http://example.com");
+    ASSERT_TRUE(rejects([&] { p.timeout(0); }));
+    ASSERT_TRUE(rejects([&] { p.timeout(-1); }));
+    ASSERT_TRUE(rejects([&] { p.connect_timeout(-1); }));
+    ASSERT_TRUE(rejects([&] { p.mount(httpp::server(), "api"); }));
+}
+
+// ---- response::stream_async, without a proxy ----
+
+UTEST(stream_async, a_body_made_on_another_thread_is_sent_piece_by_piece_with_its_length) {
+    testutil::local_server srv([](httpp::server& s) {
+        s.get("/a", [](const httpp::server_request&, httpp::response& res) {
+            res.status = 200;
+            res.stream_length = 9;
+            auto n = std::make_shared<int>(0);
+            res.stream_async = [n](std::function<void(std::string, bool, bool)> piece) {
+                std::thread([n, piece] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    const int i = (*n)++;
+                    piece("abc", i < 2, false);
+                }).detach();
+            };
+        });
+    });
+    httpp::client c(srv.url());
+    auto r = c.get("/a");
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(std::string(r.body) == "abcabcabc");
+    ASSERT_TRUE(std::string(header_of(r, "Content-Length")) == "9");
+}
+
+UTEST(stream_async, a_failed_piece_cuts_the_body_off) {
+    testutil::local_server srv([](httpp::server& s) {
+        s.get("/a", [](const httpp::server_request&, httpp::response& res) {
+            res.status = 200;
+            auto n = std::make_shared<int>(0);
+            res.stream_async = [n](std::function<void(std::string, bool, bool)> piece) {
+                if ((*n)++ == 0) return piece("first", true, false);
+                piece("", false, true);
+            };
+        });
+    });
+    httpp::client c(srv.url());
+    auto r = c.get("/a");
+    ASSERT_TRUE(r.error != httpp::error_kind::none); // the client saw a body that did not end
+}
+
+UTEST(stream_async, the_producer_is_released_when_the_client_goes_away) {
+    auto released = std::make_shared<std::promise<void>>();
+    auto gone = released->get_future();
+    struct token {
+        std::shared_ptr<std::promise<void>> p;
+        explicit token(std::shared_ptr<std::promise<void>> x) : p(std::move(x)) {}
+        ~token() { p->set_value(); }
+    };
+    testutil::local_server srv([released](httpp::server& s) {
+        s.get("/a", [released](const httpp::server_request&, httpp::response& res) {
+            res.status = 200;
+            auto held = std::make_shared<token>(released); // only the body function keeps it
+            res.stream_async = [held](std::function<void(std::string, bool, bool)> piece) {
+                std::thread([piece] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    piece(std::string(64 * 1024, 'x'), true, false);
+                }).detach();
+            };
+        });
+    });
+    released.reset();
+    httpp::client c(srv.url());
+    c.max_time(0.5);
+    c.get("/a"); // a body that never ends: the client gives up and closes the connection
+    ASSERT_TRUE(gone.wait_for(std::chrono::seconds(10)) == std::future_status::ready); // the server let go of the body function
+}

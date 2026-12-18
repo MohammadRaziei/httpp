@@ -362,6 +362,20 @@ httpp::file_browser("/srv/shared")
 httpp browse ~/Downloads --port 8000 --theme auto
 ```
 
+### Reverse proxy
+
+`httpp::reverse_proxy` passes everything under a base path to another HTTP server and streams the answer back, piece by piece, without reading the upstream faster than the client takes it
+(Server-Sent Events and large downloads work). It is a mountable part like the others (C++ only for now):
+
+```cpp
+httpp::server srv;
+srv.get("/api/health", [](const httpp::server_request&, httpp::response& res) { res.body = "ok"; }); // a route wins over the proxy
+httpp::reverse_proxy("http://127.0.0.1:9000").timeout(30).mount(srv, "/api");
+```
+
+`/api/users?x=1` is asked of the upstream as `/users?x=1`; a path in the upstream URL goes in front. Hop-by-hop headers are dropped, `X-Forwarded-For`, `-Proto` and `-Host` are set, an upstream that cannot
+be reached is a 502 and one that is too slow a 504. WebSocket and streaming of the request body are not proxied yet. See `include/httpp/reverse_proxy.hpp` and ADR-0141.
+
 Lists folders, opens text and images, downloads files; nothing can be written, renamed or deleted. The folder you give is a ceiling:
 `..`, absolute paths and symlinks that leave it are refused, dotfiles are hidden (404 too) unless `show_hidden=True` / `--hidden`, `show_dates=False` / `--no-dates` removes every file time (the Modified column, `mtime`, `Last-Modified`, `ETag`, ZIP dates), and html, svg and
 other active types are downloads, but html and svg are rendered by "Open raw", sandboxed so no script runs (`safe_mode=True` / `--safe` makes them downloads too). A folder is cut at `max_entries` (5000). With `zip=True` (on in `httpp browse`, `--no-zip` turns it off) the page selects files (checkboxes, a dragged rectangle, Ctrl+A), has its own right-click menu, and downloads the selection or a folder as one streamed, uncompressed ZIP (Zip64, UTF-8 names). It has **no login**: it listens on 127.0.0.1 by default, and for anything
@@ -696,7 +710,7 @@ streaming, TLS, `request` with retries and `save_to`. Every topic has a C++ and 
 `httpp` command that the wheel installs is a native program ([Command line](#command-line)).
 
 `#include <httpp.h>` covers the server, the client and downloads. A few parts have a header of their own and are not in it:
-`httpp/application.hpp`, `httpp/file_browser.hpp`, `httpp/swagger.hpp`, `httpp/middleware.hpp` and `httpp/utils.hpp`.
+`httpp/application.hpp`, `httpp/file_browser.hpp`, `httpp/reverse_proxy.hpp`, `httpp/swagger.hpp`, `httpp/middleware.hpp` and `httpp/utils.hpp`.
 
 ### A program with a command line
 

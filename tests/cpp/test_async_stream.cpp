@@ -9,6 +9,7 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using httpp::detail::async_http;
@@ -153,3 +154,61 @@ UTEST(async_stream, the_connection_is_reused_after_a_streamed_response) {
         ASSERT_EQ(big, total);
     }
 }
+
+UTEST(async_stream, hold_pauses_the_exchange_between_reads_until_resume_is_called) {
+    testutil::local_server srv(add_routes);
+    async_http eng;
+    std::atomic<std::size_t> total{0};
+    std::atomic<int> holds{0};
+    std::promise<std::function<void(bool)>> first;
+    auto first_resume = first.get_future();
+    auto sink = std::make_shared<body_sink>();
+    sink->on_head = [](const httpp::response&) { return body_sink::verdict::stream; };
+    sink->on_data = [&](const char*, std::size_t n) { total += n; return true; };
+    sink->hold = [&](std::function<void(bool)> resume) {
+        if (holds++ == 0) return first.set_value(std::move(resume)); // the first read is held; the rest go on at once
+        resume(true);
+    };
+    auto p = std::make_shared<std::promise<httpp::response>>();
+    auto done = p->get_future();
+    eng.submit(job_for(srv.port, "/big", sink), [p](httpp::response r) { p->set_value(std::move(r)); });
+
+    ASSERT_TRUE(first_resume.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    const std::size_t at_hold = total.load();
+    ASSERT_TRUE(at_hold > 0);
+    ASSERT_TRUE(at_hold < big);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    ASSERT_EQ(at_hold, total.load()); // nothing was read while the sink held the exchange
+    ASSERT_TRUE(done.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready);
+
+    first_resume.get()(true);
+    ASSERT_TRUE(done.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    auto r = done.get();
+    ASSERT_EQ(200, r.status);
+    ASSERT_TRUE(r.error == httpp::error_kind::none);
+    ASSERT_EQ(big, total.load());
+}
+
+UTEST(async_stream, resume_false_ends_a_held_exchange_as_canceled) {
+    testutil::local_server srv(add_routes);
+    async_http eng;
+    std::promise<std::function<void(bool)>> first;
+    auto first_resume = first.get_future();
+    std::atomic<int> holds{0};
+    auto sink = std::make_shared<body_sink>();
+    sink->on_head = [](const httpp::response&) { return body_sink::verdict::stream; };
+    sink->on_data = [](const char*, std::size_t) { return true; };
+    sink->hold = [&](std::function<void(bool)> resume) {
+        if (holds++ == 0) first.set_value(std::move(resume));
+    };
+    auto p = std::make_shared<std::promise<httpp::response>>();
+    auto done = p->get_future();
+    eng.submit(job_for(srv.port, "/big", sink), [p](httpp::response r) { p->set_value(std::move(r)); });
+    ASSERT_TRUE(first_resume.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    first_resume.get()(false);
+    ASSERT_TRUE(done.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    auto r = done.get();
+    ASSERT_TRUE(r.error == httpp::error_kind::canceled);
+    ASSERT_EQ(1, holds.load());
+}
+
