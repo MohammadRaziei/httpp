@@ -23,17 +23,9 @@
 #include <utility>
 #include <vector>
 
-// The calls to check_destroy() are compiled in debug builds and wherever HTTPP_LOOP_CHECKS is 1 (the tests are built so). The class itself
-// is the same either way, so the two kinds of translation unit agree on it.
-#ifndef HTTPP_LOOP_CHECKS
-#ifdef NDEBUG
-#define HTTPP_LOOP_CHECKS 0
-#else
-#define HTTPP_LOOP_CHECKS 1
-#endif
-#endif
-
-#if HTTPP_LOOP_CHECKS
+// The calls to check_destroy() are compiled in debug builds (NDEBUG not defined) and in builds that have the tests (the build defines
+// HTTPP_BUILD_TESTS); a release build has none. The class itself is the same either way, so translation units that differ agree on it.
+#if !defined(NDEBUG) || defined(HTTPP_BUILD_TESTS)
 #define HTTPP_LOOP_CHECK_DESTROY(handle, what) ((handle)->check_destroy(what))
 #else
 #define HTTPP_LOOP_CHECK_DESTROY(handle, what) ((void)0)

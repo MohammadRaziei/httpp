@@ -25,7 +25,6 @@ option(HTTPP_BUILD_PYTHON "Build Python bindings" ${PROJECT_IS_TOP_LEVEL})
 # TLS (https and wss, client and server) comes from Mbed TLS, a submodule that is generated (Python) and compiled with the rest. OFF leaves it out: no Mbed TLS,
 # no generator step, a smaller library. https and server::tls() then fail with a message that says why (src/core/tls_session_off.cpp, ADR-0140). The wheels
 # and the SDK keep the default.
-option(HTTPP_LOOP_CHECKS "Check that objects bound to an event loop are destroyed on its thread and before its io_context (ADR-0142); on by default when the tests are built, and always in debug builds" ${HTTPP_BUILD_TESTS})
 option(HTTPP_WITH_TLS "Build with TLS (https, wss) over Mbed TLS (OFF: https and server::tls() report that the build has no TLS, ADR-0140)" ON)
 # httpp_utils and httpp_core are shared libraries. OFF builds them as static archives, for a program that is the only module of its process
 # (the sanitizer jobs of CI, an application that links httpp into its own executable). It is refused with the Python bindings: each extension
@@ -227,8 +226,10 @@ add_library(httpp::core ALIAS httpp_core)
 # consuming the already-built DLL (they need dllimport instead), hence
 # PRIVATE, not PUBLIC/INTERFACE.
 target_compile_definitions(httpp_core PRIVATE HTTPP_BUILDING_DLL)
-if(HTTPP_LOOP_CHECKS)
-    target_compile_definitions(httpp_core PRIVATE HTTPP_LOOP_CHECKS=1)
+# A build that has the tests says so to the code, which then checks where loop-bound objects are destroyed even though NDEBUG is set (loop_ref.hpp, ADR-0142).
+# Not in the wheels: a wheel is a top-level build too, so it gets HTTPP_BUILD_TESTS by default, and a check that aborts the process belongs in a test run.
+if(HTTPP_BUILD_TESTS AND NOT DEFINED SKBUILD)
+    target_compile_definitions(httpp_core PRIVATE HTTPP_BUILD_TESTS)
 endif()
 # Static archives: no dllexport/dllimport anywhere (include/httpp/export.hpp). PUBLIC, so whoever links the archive compiles the same way.
 if(NOT HTTPP_BUILD_SHARED_LIBS)

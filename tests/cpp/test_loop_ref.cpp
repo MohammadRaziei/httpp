@@ -13,10 +13,6 @@
 #include <thread>
 #include <vector>
 
-#if !HTTPP_LOOP_CHECKS
-#error "the tests of the loop handle need HTTPP_LOOP_CHECKS=1"
-#endif
-
 namespace {
 
 using httpp::detail::loop_handle;
