@@ -412,6 +412,35 @@ UTEST(stream_async, a_producer_that_outlives_the_server_does_not_keep_its_connec
     std::this_thread::sleep_for(std::chrono::milliseconds(1000)); // the producer wakes up now: nothing may be touched
 }
 
+UTEST(stream_async, a_blocking_generator_that_outlives_the_server_does_not_keep_its_connection_alive) {
+    // The same for the ordinary kind of streamed body: its generator runs on a pool thread and answers late. The job it runs in must not own
+    // the connection either (ADR-0142).
+    auto done = std::make_shared<std::promise<void>>();
+    auto done_f = done->get_future();
+    std::unique_ptr<testutil::ws_client> client;
+    {
+        testutil::local_server srv([done](httpp::server& s) {
+            s.get("/a", [done](const httpp::server_request&, httpp::response& res) {
+                res.status = 200;
+                auto calls = std::make_shared<int>(0);
+                res.stream = [done, calls](std::size_t, std::string& chunk) {
+                    const int n = (*calls)++;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(n == 0 ? 10 : 800));
+                    chunk.assign(n == 0 ? (32u << 20) : 1024u, 'x');
+                    if (n == 1) done->set_value();
+                    return true;
+                };
+            });
+        });
+        client = std::make_unique<testutil::ws_client>(srv.port);
+        client->send_raw("GET /a HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    } // the server is destroyed here, with the generator inside its second call
+    client.reset();
+    ASSERT_TRUE(done_f.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // what the job does after the generator returns must touch nothing
+}
+
 // ---- WebSocket through the proxy ----
 
 namespace {

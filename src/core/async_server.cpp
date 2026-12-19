@@ -1,6 +1,7 @@
 #include "internal/async_server.hpp"
 #include "internal/http_reason.hpp"
 #include "internal/logging.hpp"
+#include "internal/loop_ref.hpp"
 
 #ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -159,36 +160,6 @@ const std::string& http_date() {
     return text;
 }
 
-// The engine whose loop this thread is running (null on every other thread). An answer produced on that very
-// thread (route_io, an inline handler) is sent at once instead of going through the poster. Only compared,
-// never dereferenced, so it cannot touch an engine that was destroyed in the meantime.
-thread_local const void* t_loop_engine = nullptr;
-
-// Answers may come from any thread; this lets them post to the loop without touching a loop that
-// was destroyed in the meantime (io becomes null in ~impl).
-struct poster {
-    std::mutex mu;
-    asio::io_context* io = nullptr;
-    std::vector<std::function<void()>> pending;  // answers waiting for the I/O thread
-    // ponytail: answers are batched. Only the push that finds `pending` empty posts a drain task, so a
-    // burst of answers costs one asio post (one allocation, one reactor wake) instead of one each.
-    void post(std::function<void()> fn) {
-        std::lock_guard<std::mutex> lk(mu);
-        if (!io) return;
-        const bool first = pending.empty();
-        pending.push_back(std::move(fn));
-        if (first) asio::post(*io, [this] { drain(); });
-    }
-    void drain() {
-        std::vector<std::function<void()>> batch;
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            batch.swap(pending);
-        }
-        for (auto& f : batch) f();
-    }
-};
-
 } // namespace
 
 struct async_server::impl {
@@ -201,11 +172,14 @@ struct async_server::impl {
     blocking_fn run_blocking;
 
     // ponytail: no locking in the reactor (ADR-0033). Every socket and timer is used on the loop thread only; other threads
-    // go through `poster`. The scheduler keeps its lock, so posting from any thread stays safe. Upgrade path: none needed.
+    // go through `loop` (loop_handle). The scheduler keeps its lock, so posting from any thread stays safe. Upgrade path: none needed.
     asio::io_context io{ASIO_CONCURRENCY_HINT_UNSAFE_IO};
+    // The way other threads reach the loop (ADR-0142). Everything bound to `io` below is destroyed before `loop_closer`, which is destroyed before
+    // `io`: the handle is open for as long as any of it can be destroyed.
+    std::shared_ptr<loop_handle> loop = std::make_shared<loop_handle>([this](std::function<void()> f) { asio::post(io, std::move(f)); });
+    loop_closer loop_closer_{loop};
     tcp::acceptor acceptor{io};
     asio::steady_timer backoff{io};
-    std::shared_ptr<poster> poster_ = std::make_shared<poster>();
     std::unordered_set<std::shared_ptr<asio::steady_timer>> timers; // loop thread only
     bool closing = false;                                           // loop thread only
     bool draining = false;                                          // loop thread only: a graceful stop is in progress
@@ -226,17 +200,7 @@ struct async_server::impl {
     impl(options o, request_fn r, blocking_fn b)
         : read_to(o.read_timeout_sec), write_to(o.write_timeout_sec), ka_to(o.keep_alive_timeout_sec),
           ka_max(o.keep_alive_max == 0 ? no_limit : o.keep_alive_max), max_body(o.max_body), max_form_body(o.max_form_body),
-          on_request(std::move(r)), run_blocking(std::move(b)) {
-        poster_->io = &io;
-    }
-    ~impl() {
-        std::vector<std::function<void()>> dropped;
-        {
-            std::lock_guard<std::mutex> lk(poster_->mu);
-            poster_->io = nullptr;
-            dropped.swap(poster_->pending);
-        }
-    }
+          on_request(std::move(r)), run_blocking(std::move(b)) {}
 
     void begin_close();
     void begin_drain(std::chrono::milliseconds grace);
@@ -248,6 +212,7 @@ struct async_server::impl {
 // One client connection. Lives on the loop thread; answers and body pieces hop back onto it.
 struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     impl& srv;
+    std::shared_ptr<loop_handle> loop; // the connection's own copy: the check below must not reach through `srv`, which may be gone
     tcp::socket sock;
     asio::steady_timer timer;
     llhttp_t parser;
@@ -331,7 +296,8 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     // the pool, so the job runs exactly once whichever way the answer ends.
     std::shared_ptr<void> sent_guard;
 
-    conn(impl& s, tcp::socket sk) : srv(s), sock(std::move(sk)), timer(s.io), remaining(s.ka_max.load()) {
+    ~conn() { HTTPP_LOOP_CHECK_DESTROY(loop, "server connection"); }
+    conn(impl& s, tcp::socket sk) : srv(s), loop(s.loop), sock(std::move(sk)), timer(s.io), remaining(s.ka_max.load()) {
         llhttp_settings_init(&settings);
         settings.on_url = [](llhttp_t* p, const char* at, std::size_t n) -> int {
             auto* c = static_cast<conn*>(p->data);
@@ -459,11 +425,10 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     void tunnel_begin() {
         if (closed || !tun) return;
         auto t = tun;
-        std::weak_ptr<conn> weak = shared_from_this();
-        auto post = srv.poster_;
-        t->on_open(tio, [weak, post](std::function<void(tunnel_io&)> fn) {
-            post->post([weak, fn = std::move(fn)]() mutable {
-                if (auto c = weak.lock()) if (!c->closed && c->tun) fn(c->tio);
+        const loop_ref<conn> ref(shared_from_this(), loop);
+        t->on_open(tio, [ref](std::function<void(tunnel_io&)> fn) {
+            ref.post([fn = std::move(fn)](conn& c) mutable {
+                if (!c.closed && c.tun) fn(c.tio);
             });
         });
         if (closed) return;
@@ -833,26 +798,16 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         // ponytail: everything an answer needs lives in ONE shared object, so the answer function holds a single pointer (it fits
         // std::function's own storage: no second allocation) and copying it is one count, not three. Upgrade path: none needed.
         struct answer_state {
-            std::weak_ptr<conn> weak;
-            std::shared_ptr<poster> post;
-            const void* engine;
+            loop_ref<conn> ref;
             std::atomic<bool> once{false};
         };
         auto st = std::make_shared<answer_state>();
-        st->weak = shared_from_this();
-        st->post = srv.poster_;
-        st->engine = &srv;
+        st->ref = loop_ref<conn>(shared_from_this(), loop);
         answer_fn answer = [st = std::move(st)](wire_response&& r) {
             if (st->once.exchange(true)) return;
             // ponytail: on the loop thread nothing needs a hop: the write below is asynchronous and the read handler
             // touches nothing of the connection after on_request returns. Upgrade path: none needed.
-            if (t_loop_engine == st->engine) {
-                if (auto c = st->weak.lock()) c->send(std::move(r));
-                return;
-            }
-            st->post->post([weak = st->weak, r = std::move(r)]() mutable {
-                if (auto c = weak.lock()) c->send(std::move(r));
-            });
+            st->ref.run([r = std::move(r)](conn& c) mutable { c.send(std::move(r)); });
         };
         if (!srv.on_request(std::move(req), std::move(answer))) close();
     }
@@ -1118,25 +1073,22 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
     // Asks a pool thread for the next piece of a streamed body. Never two at once: the next ask comes only after the previous piece has
     // arrived (fetched), so the generator is still called one piece at a time and in order, just earlier than the write of the piece before.
     void fetch(const std::shared_ptr<stream_state>& st) {
-        auto self = shared_from_this();
-        auto post = srv.poster_;
+        const loop_ref<conn> ref(shared_from_this(), loop);
         if (st->next_async) {
             // No thread waits for the piece: the producer calls back when it has one. The callback holds the stream weakly, so a connection
             // that closes meanwhile releases the producer (the destruction of next_async is its signal to stop) instead of the callback keeping it.
-            // Weak, too, on the connection: a producer may keep this callback long after the server is gone (a slow upstream), and
-            // a strong reference would make the connection die then, on the producer's thread, after the io_context it points into.
+            // It holds the connection as a loop_ref, too: a producer may keep this callback long after the server is gone (a slow upstream),
+            // and it must not own the connection, which would then die on the producer's thread.
             std::weak_ptr<stream_state> weak = st;
-            std::weak_ptr<conn> weak_self = self;
-            st->next_async([weak_self, weak, post](std::string piece, bool more, bool failed) {
-                post->post([weak_self, weak, piece = std::move(piece), more, failed]() mutable {
-                    auto me = weak_self.lock();
-                    auto live = weak.lock();
-                    if (me && live) me->fetched(live, std::move(piece), more, failed);
+            st->next_async([ref, weak](std::string piece, bool more, bool failed) {
+                ref.post([weak, piece = std::move(piece), more, failed](conn& c) mutable {
+                    if (auto live = weak.lock()) c.fetched(live, std::move(piece), more, failed);
                 });
             });
             return;
         }
-        const bool queued = srv.run_blocking([self, st, post] {
+        // The job holds the stream (it calls its generator), which is not bound to the loop, and the connection only as a loop_ref.
+        const bool queued = srv.run_blocking([ref, st] {
             std::string piece;
             bool more = false, failed = false;
             try {
@@ -1144,8 +1096,8 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
             } catch (...) {
                 failed = true;
             }
-            post->post([self, st, piece = std::move(piece), more, failed]() mutable {
-                self->fetched(st, std::move(piece), more, failed);
+            ref.post([st, piece = std::move(piece), more, failed](conn& c) mutable {
+                c.fetched(st, std::move(piece), more, failed);
             });
         });
         if (!queued) close();
@@ -1210,11 +1162,8 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
 
     std::shared_ptr<void> make_sent_guard(std::function<void()> job) {
         // The deleter runs on the loop thread: it only enqueues, the job itself runs on a pool thread.
-        return std::shared_ptr<void>(static_cast<void*>(this), [job = std::move(job), run = srv.run_blocking, post = srv.poster_](void*) {
-            {
-                std::lock_guard<std::mutex> lk(post->mu);
-                if (!post->io) return; // the server is being destroyed: its pool may be gone, drop the job
-            }
+        return std::shared_ptr<void>(static_cast<void*>(this), [job = std::move(job), run = srv.run_blocking, loop = loop](void*) {
+            if (!loop->open()) return; // the server is being destroyed: its pool may be gone, drop the job
             run([job] {
                 try {
                     job();
@@ -1355,7 +1304,7 @@ void async_server::impl::accept_next() {
                 std::error_code ignore;
                 const auto protocol = s.local_endpoint(ignore).protocol();
                 auto box = std::make_shared<parked_socket>(s.release(ignore), protocol);
-                target->poster_->post([target, box] {
+                target->loop->post([target, box] {
                     box->taken = true;
                     std::error_code e;
                     tcp::socket moved(target->io);
@@ -1497,7 +1446,7 @@ bool async_server::run() {
     m.accept_next();
     if (stop_now) asio::post(m.io, [&m] { m.begin_close(); });
 
-    t_loop_engine = &m;
+    loop_thread_scope on_loop(*m.loop); // this thread runs the loop from here to the end of this function
     m.io.run(); // returns once the listener, timers and connections are all closed
 
     {
@@ -1508,7 +1457,6 @@ bool async_server::run() {
     // Run what was queued meanwhile (late answers); their connections are closed, so they do nothing.
     m.io.restart();
     m.io.poll();
-    t_loop_engine = nullptr;
     return !m.failed;
 }
 

@@ -24,6 +24,8 @@ httpp_copy_runtime_dlls(test_httpp_cpp)  # Windows: the DLLs next to the program
 target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_SWAGGER_UI_DIR="${PROJECT_SOURCE_DIR}/src/third_party/swagger-ui")
 target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_EXPECT_EMBED_GZIP=$<BOOL:${HTTPP_EMBED_COMPRESS}>)
 target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_WITH_TLS=$<BOOL:${HTTPP_WITH_TLS}>)
+# The engine sources compiled into this binary, and the tests of the loop handle, check where loop-bound objects are destroyed (ADR-0142).
+target_compile_definitions(test_httpp_cpp PRIVATE HTTPP_LOOP_CHECKS=1)
 
 # The engine tests (test_async_*.cpp) drive internal classes directly. Those are not
 # exported from the shared library (hidden visibility), so compile them in.

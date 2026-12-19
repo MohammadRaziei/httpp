@@ -104,6 +104,7 @@ texts kept, in order, as its parts. Numbers are not renumbered, so there are gap
 | [0139](0139-windows-dlls-next-to-test-programs.md) | On Windows a test program gets the DLLs it needs copied next to it (`httpp_copy_runtime_dlls`); the consumer test builds one configuration to one place | written, verified for the DLL part |
 | [0140](0140-with-tls-option.md) | `HTTPP_WITH_TLS` (default ON): Mbed TLS is optional; OFF swaps one translation unit for a stub, https and `server::tls()` report that the build has no TLS; the WebSocket handshake has its own SHA-1 |
 | [0141](0141-reverse-proxy.md) | `httpp::reverse_proxy`: a streaming reverse proxy as a mountable part; `body_sink::hold` and `response::stream_async` give back-pressure without a blocked thread; `server::forward` mounts a subtree for every method; WebSocket and other upgrades become a byte pipe | accepted |
+| [0142](0142-loop-ownership.md) | Objects bound to an event loop belong to the loop: `loop_handle`, `loop_ref` (no strong reference outside the loop) and a check where they are destroyed | accepted |
 | [0109](0109-download-on-retry-and-the-download-retry-flags.md) | `download::on_retry` and `httpp download --retry/--retry-delay/--retry-connrefused` (also without `-o`); one shared warning function with `curl`; `-q` hides it | implemented (C++) |
 
 ## Not decided yet
@@ -114,7 +115,7 @@ removing the hop for `async def` handlers that await (see ADR-0023), WebSocket b
 
 ## Writing a new ADR
 
-File name `NNNN-short-english-title.md`; the next free number is **0142** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
+File name `NNNN-short-english-title.md`; the next free number is **0143** (raise it when you use it). Sections: status, context, decision, rejected alternatives,
 consequences (including what is **not** verified), related. Add the row to the table above in number order.
 Do not edit an accepted ADR; when a decision changes, write a new ADR and mark the old one "superseded by ADR-NNNN", or, when the subject already has a merged ADR, see below.
 

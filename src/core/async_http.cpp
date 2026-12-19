@@ -1,6 +1,7 @@
 #include "internal/async_http.hpp"
 #include "internal/content_decode.hpp"
 #include "internal/logging.hpp"
+#include "internal/loop_ref.hpp"
 #include "internal/thread_exit.hpp"
 
 #ifdef _WIN32
@@ -86,30 +87,13 @@ using key_t = std::tuple<std::string, int, bool, bool, std::string, std::string,
 
 } // namespace
 
-// How a thread other than the loop thread reaches the loop. Whatever such a thread holds (a resume function, an upgrade handle) is this and a
-// WEAK pointer to its object, never the object: it posts a closure and the loop thread, which owns the object, takes the weak pointer. So no
-// other thread ever owns or locks a loop object (the last reference would then be dropped on that thread, perhaps after the loop is gone, and
-// the object's timers and sockets would be destroyed against a dead io_context), and a call that comes after the engine is gone finds `io`
-// null and does nothing. The server engine's `poster` is the same idea.
-struct loop_handle {
-    std::mutex mu;
-    asio::io_context* io = nullptr; // null once the engine is destroyed
-    std::atomic<std::thread::id> loop_thread{};
-    void post(std::function<void()> fn) {
-        std::lock_guard<std::mutex> lk(mu);
-        if (io) asio::post(*io, std::move(fn));
-    }
-    bool on_loop_thread() const { return std::this_thread::get_id() == loop_thread.load(); }
-};
-
 struct async_http::impl {
     asio::io_context io;
-    std::shared_ptr<loop_handle> loop = [this] {
-        auto l = std::make_shared<loop_handle>();
-        l->io = &io;
-        return l;
-    }();
     asio::executor_work_guard<asio::io_context::executor_type> guard{io.get_executor()};
+    // The way other threads reach the loop (ADR-0142). The tables below hold what is bound to `io`; they are destroyed before `loop_closer`,
+    // which is destroyed before `io`: the handle is open for as long as any of it can be destroyed.
+    std::shared_ptr<loop_handle> loop = std::make_shared<loop_handle>([this](std::function<void()> f) { asio::post(io, std::move(f)); });
+    loop_closer loop_closer_{loop};
     std::thread thread;
 
     struct connection;
@@ -135,7 +119,7 @@ struct async_http::impl {
     // The thread exit hook runs after the loop ended (the Python binding frees the thread state it kept for this network thread).
     impl() : thread([this] {
         thread_exit_scope at_exit;
-        loop->loop_thread = std::this_thread::get_id();
+        loop_thread_scope on_loop(*loop);
         io.run();
     }) {}
 
@@ -155,6 +139,7 @@ struct async_http::impl {
     // exactly once (also on timeout or abort). A closed connection never calls back.
     struct connection : std::enable_shared_from_this<connection> {
         impl& owner;
+        std::shared_ptr<loop_handle> loop; // its own copy: the check in the destructor must not reach through `owner`, which may be gone
         key_t key;
         tcp::resolver resolver;
         tcp::socket sock;
@@ -175,7 +160,8 @@ struct async_http::impl {
         std::string wire;               // ciphertext (or plain bytes) being written
         std::string head;               // proxy CONNECT response head
 
-        connection(impl& o, key_t k) : owner(o), key(std::move(k)), resolver(o.io), sock(o.io), timer(o.io), idle_timer(o.io) {}
+        connection(impl& o, key_t k) : owner(o), loop(o.loop), key(std::move(k)), resolver(o.io), sock(o.io), timer(o.io), idle_timer(o.io) {}
+        ~connection() { HTTPP_LOOP_CHECK_DESTROY(loop, "client connection"); }
 
         // ---- operation plumbing ----
         void begin(double timeout_sec, std::function<void(io_result)> cb) {
@@ -547,6 +533,7 @@ struct async_http::impl {
     // ---------------------------------------------------------------- one request/response
     struct exchange : std::enable_shared_from_this<exchange> {
         impl& owner;
+        std::shared_ptr<loop_handle> loop;
         async_job job;
         done_fn done;
 
@@ -570,7 +557,8 @@ struct async_http::impl {
         std::string leftover;       // bytes after the end of the response (then the connection is not reusable)
         asio::steady_timer total;   // the whole-request deadline (job.deadline), when there is one
 
-        exchange(impl& o, async_job j, done_fn d) : owner(o), job(std::move(j)), done(std::move(d)), total(o.io) {
+        ~exchange() { HTTPP_LOOP_CHECK_DESTROY(loop, "client exchange"); }
+        exchange(impl& o, async_job j, done_fn d) : owner(o), loop(o.loop), job(std::move(j)), done(std::move(d)), total(o.io) {
             llhttp_settings_init(&settings);
             settings.on_header_field = [](llhttp_t* p, const char* at, std::size_t n) -> int {
                 auto* e = static_cast<exchange*>(p->data);
@@ -857,12 +845,12 @@ struct async_http::impl {
         void hold_read() {
             // What the sink may keep and call from another thread holds the exchange weakly and reaches the loop through the loop handle: the
             // engine may be destroyed while it is held, and the exchange must then go with it, on the loop's own thread.
-            job.sink->hold([weak = std::weak_ptr<exchange>(shared_from_this()), loop = owner.loop](bool go_on) {
-                loop->post([weak, go_on] {
-                    auto self = weak.lock();
-                    if (!self || self->finished) return;
-                    if (!go_on) return self->fail(error_kind::canceled, "stopped by the body sink");
-                    self->read();
+            // It is always posted, never run inline: the sink may call it from inside its own hold() callback, which is inside a read.
+            job.sink->hold([ref = loop_ref<exchange>(shared_from_this(), loop)](bool go_on) {
+                ref.post([go_on](exchange& e) {
+                    if (e.finished) return;
+                    if (!go_on) return e.fail(error_kind::canceled, "stopped by the body sink");
+                    e.read();
                 });
             });
         }
@@ -893,7 +881,7 @@ struct async_http::impl {
             ++conn->armed; // no per-step deadline runs on a pipe
             conn->timer.cancel();
             complete();
-            pipe->start(std::make_shared<upgrade_handle>(pipe, owner.loop));
+            pipe->start(std::make_shared<upgrade_handle>(loop_ref<duplex>(pipe, loop)));
         }
 
         // The peer closed the connection: a body that ends there is legal, a cut-off one is not.
@@ -913,6 +901,7 @@ struct async_http::impl {
     // upgrade_io, which post to it.
     struct duplex : std::enable_shared_from_this<duplex> {
         impl& owner;
+        std::shared_ptr<loop_handle> loop;
         std::shared_ptr<connection> conn;
         std::shared_ptr<upgrade_sink> sink;
         std::string first;              // plaintext that arrived in the same read as the head
@@ -924,7 +913,8 @@ struct async_http::impl {
         asio::steady_timer linger_timer;
 
         duplex(impl& o, std::shared_ptr<connection> c, std::shared_ptr<upgrade_sink> s, std::string head_rest)
-            : owner(o), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger_timer(o.io) {}
+            : owner(o), loop(o.loop), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger_timer(o.io) {}
+        ~duplex() { HTTPP_LOOP_CHECK_DESTROY(loop, "upgraded connection"); }
 
         void start(std::shared_ptr<upgrade_io> handle) {
             owner.pipes.insert(shared_from_this());
@@ -1052,36 +1042,25 @@ struct async_http::impl {
         }
     };
 
-    // What the sink of an upgraded connection gets, and may keep and call from any thread (see loop_handle): a weak pointer to the duplex and the
-    // way to the loop. On the loop thread a call takes effect at once (a pause asked for inside on_bytes holds back the very next read); from
-    // another thread it is posted, and does nothing if the connection or the engine is gone by then.
+    // What the sink of an upgraded connection gets, and may keep and call from any thread: a loop_ref to the duplex. On the loop thread a call takes
+    // effect at once (a pause asked for inside on_bytes holds back the very next read); from another thread it is posted, and does nothing if the
+    // connection or the engine is gone by then.
     struct upgrade_handle : upgrade_io {
-        std::weak_ptr<duplex> target;
-        std::shared_ptr<loop_handle> loop;
-        upgrade_handle(const std::shared_ptr<duplex>& d, std::shared_ptr<loop_handle> l) : target(d), loop(std::move(l)) {}
+        loop_ref<duplex> ref;
+        explicit upgrade_handle(loop_ref<duplex> r) : ref(std::move(r)) {}
 
-        template <class F>
-        void act(F f) {
-            if (loop->on_loop_thread()) {
-                if (auto d = target.lock()) f(*d);
-                return;
-            }
-            loop->post([w = target, f = std::move(f)]() mutable {
-                if (auto d = w.lock()) f(*d);
-            });
-        }
         void write(std::string data) override {
             if (data.empty()) return;
-            act([d = std::move(data)](duplex& x) mutable { x.do_write(std::move(d)); });
+            ref.run([d = std::move(data)](duplex& x) mutable { x.do_write(std::move(d)); });
         }
         void pause_reading(bool pause) override {
-            act([pause](duplex& x) { x.do_pause(pause); });
+            ref.run([pause](duplex& x) { x.do_pause(pause); });
         }
         void close() override {
-            act([](duplex& x) { x.kill(); });
+            ref.run([](duplex& x) { x.kill(); });
         }
         void close_after_flush() override {
-            act([](duplex& x) { x.do_close_after_flush(); });
+            ref.run([](duplex& x) { x.do_close_after_flush(); });
         }
     };
 };
@@ -1132,10 +1111,7 @@ async_http::~async_http() {
     });
     impl_->guard.reset();
     if (impl_->thread.joinable()) impl_->thread.join();
-    {
-        std::lock_guard<std::mutex> lk(impl_->loop->mu);
-        impl_->loop->io = nullptr; // from here a call from another thread finds no loop and does nothing
-    }
+    // The tables are emptied and the handle closed when impl_ is destroyed (see the order of its members).
 }
 
 void async_http::submit(async_job job, done_fn done) {

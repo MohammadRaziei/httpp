@@ -88,7 +88,7 @@ struct body_source {
     std::function<void(std::uint64_t sent)> on_sent;
 };
 
-// An upgraded connection (ADR-0142): after a 101 answer to a job that has an `upgrade_sink`, the exchange ends and the socket belongs to the
+// An upgraded connection (ADR-0141, ADR-0142): after a 101 answer to a job that has an `upgrade_sink`, the exchange ends and the socket belongs to the
 // sink, as a byte stream in both directions (TLS included). What the sink gets to drive it is this object; every method is thread-safe and may be
 // called from inside the sink's own callbacks.
 struct upgrade_io {
