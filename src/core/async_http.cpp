@@ -894,10 +894,10 @@ struct async_http::impl {
         std::string wire;               // in flight
         std::size_t wire_plain = 0;
         bool writing = false, reading = false, paused = false, flushing = false, shut = false, dead = false;
-        asio::steady_timer linger;
+        asio::steady_timer linger_timer;
 
         duplex(impl& o, std::shared_ptr<connection> c, std::shared_ptr<upgrade_sink> s, std::string head_rest)
-            : owner(o), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger(o.io) {}
+            : owner(o), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger_timer(o.io) {}
 
         template <class F>
         void run(F f) {  // here when on the loop thread (a callback of the sink asking for something takes effect before the next read), else posted
@@ -940,8 +940,8 @@ struct async_http::impl {
                     conn->tls->close_notify();
                     outq += conn->tls->take_output();
                 }
-                linger.expires_after(std::chrono::seconds(3));
-                linger.async_wait([self = shared_from_this()](std::error_code ec) { if (!ec) self->kill(); });
+                linger_timer.expires_after(std::chrono::seconds(3));
+                linger_timer.async_wait([self = shared_from_this()](std::error_code ec) { if (!ec) self->kill(); });
                 pump_write();
                 read_more(); // the peer's last bytes are thrown away; its end ends the wait
             });
@@ -1035,7 +1035,7 @@ struct async_http::impl {
             if (dead) return;
             dead = true;
             auto keep = shared_from_this();
-            linger.cancel();
+            linger_timer.cancel();
             conn->close();
             owner.pipes.erase(keep);
             if (sink->on_close) sink->on_close();

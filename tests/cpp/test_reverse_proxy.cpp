@@ -248,12 +248,11 @@ UTEST(reverse_proxy, a_chunked_answer_goes_back_piece_by_piece_and_the_head_does
 }
 
 UTEST(reverse_proxy, an_upstream_that_cannot_be_reached_is_a_502) {
-    int dead_port = 0;
-    {
-        testutil::local_server gone([](httpp::server&) {});
-        dead_port = gone.port;
-    }
+    // The upstream exists while the front server is made (so the two cannot get the same port) and is gone before the request.
+    auto gone = std::make_unique<testutil::local_server>([](httpp::server&) {});
+    const int dead_port = gone->port;
     testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy("http://127.0.0.1:" + std::to_string(dead_port)).mount(s, "/"); });
+    gone.reset();
     httpp::client c(front.url());
     ASSERT_EQ(502, c.get("/x").status);
 }
@@ -372,6 +371,45 @@ UTEST(stream_async, the_producer_is_released_when_the_client_goes_away) {
     c.max_time(0.5);
     c.get("/a"); // a body that never ends: the client gives up and closes the connection
     ASSERT_TRUE(gone.wait_for(std::chrono::seconds(10)) == std::future_status::ready); // the server let go of the body function
+}
+
+UTEST(stream_async, a_producer_that_outlives_the_server_does_not_keep_its_connection_alive) {
+    // The callback a producer is given must not own the connection: a producer that is slow (an upstream that does not answer) holds it past
+    // the end of the server, and the connection would then be destroyed on the producer's thread, after the event loop it points into
+    // (a heap-use-after-free that the address sanitizer reports). The connection must go with the server.
+    auto released = std::make_shared<std::promise<void>>();
+    auto gone = released->get_future();
+    struct token {
+        std::shared_ptr<std::promise<void>> p;
+        explicit token(std::shared_ptr<std::promise<void>> x) : p(std::move(x)) {}
+        ~token() { p->set_value(); }
+    };
+    std::unique_ptr<testutil::ws_client> client; // a raw socket that sends a request and never reads
+    {
+        testutil::local_server srv([released](httpp::server& s) {
+            s.get("/a", [released](const httpp::server_request&, httpp::response& res) {
+                res.status = 200;
+                auto held = std::make_shared<token>(released);
+                auto calls = std::make_shared<std::atomic<int>>(0);
+                res.stream_async = [held, calls](std::function<void(std::string, bool, bool)> piece) {
+                    // The first piece is too big for the socket buffers, so the connection waits in a write; the next is asked for at once
+                    // (one piece is read ahead) and answers long after the server is destroyed.
+                    const bool first = calls->fetch_add(1) == 0;
+                    std::thread([piece, first] {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(first ? 10 : 900));
+                        piece(std::string(first ? (32u << 20) : 1024u, 'x'), true, false);
+                    }).detach();
+                };
+            });
+        });
+        released.reset();
+        client = std::make_unique<testutil::ws_client>(srv.port);
+        client->send_raw("GET /a HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    } // the server is destroyed here, with the producer still asleep
+    client.reset();
+    ASSERT_TRUE(gone.wait_for(std::chrono::seconds(10)) == std::future_status::ready); // the body function went with the connection
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000)); // the producer wakes up now: nothing may be touched
 }
 
 // ---- WebSocket through the proxy ----

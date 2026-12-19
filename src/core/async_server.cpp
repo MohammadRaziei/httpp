@@ -1123,10 +1123,15 @@ struct async_server::impl::conn : std::enable_shared_from_this<conn> {
         if (st->next_async) {
             // No thread waits for the piece: the producer calls back when it has one. The callback holds the stream weakly, so a connection
             // that closes meanwhile releases the producer (the destruction of next_async is its signal to stop) instead of the callback keeping it.
+            // Weak, too, on the connection: a producer may keep this callback long after the server is gone (a slow upstream), and
+            // a strong reference would make the connection die then, on the producer's thread, after the io_context it points into.
             std::weak_ptr<stream_state> weak = st;
-            st->next_async([self, weak, post](std::string piece, bool more, bool failed) {
-                post->post([self, weak, piece = std::move(piece), more, failed]() mutable {
-                    if (auto live = weak.lock()) self->fetched(live, std::move(piece), more, failed);
+            std::weak_ptr<conn> weak_self = self;
+            st->next_async([weak_self, weak, post](std::string piece, bool more, bool failed) {
+                post->post([weak_self, weak, piece = std::move(piece), more, failed]() mutable {
+                    auto me = weak_self.lock();
+                    auto live = weak.lock();
+                    if (me && live) me->fetched(live, std::move(piece), more, failed);
                 });
             });
             return;
