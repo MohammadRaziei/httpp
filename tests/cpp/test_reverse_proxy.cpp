@@ -551,3 +551,82 @@ UTEST(reverse_proxy, an_upgrade_request_to_a_plain_route_is_answered_as_a_reques
     const std::string head = c.read_head();
     ASSERT_EQ(200, testutil::head_status(head)); // the upstream ignored the Upgrade: an ordinary answer, not a switch
 }
+
+// ---- what other threads hold of the client engine must not outlive it (ADR-0142) ----
+// A resume function and an upgrade handle are given to code on other threads. The engine may be destroyed while they are held; calling them then
+// must do nothing, and must not touch the engine, its loop, or the exchange or connection they stood for (the address sanitizer reports it).
+
+UTEST(engine_handles, a_resume_function_kept_past_the_engine_does_nothing) {
+    testutil::local_server srv(upstream_routes);
+    std::function<void(bool)> kept;
+    std::promise<void> held;
+    auto held_f = held.get_future();
+    std::atomic<int> holds{0};
+    {
+        httpp::detail::async_http eng;
+        auto sink = std::make_shared<httpp::detail::body_sink>();
+        sink->on_head = [](const httpp::response&) { return httpp::detail::body_sink::verdict::stream; };
+        sink->on_data = [](const char*, std::size_t) { return true; };
+        sink->hold = [&](std::function<void(bool)> resume) {
+            if (holds++ == 0) {
+                kept = std::move(resume);
+                held.set_value();
+            } else {
+                resume(true);
+            }
+        };
+        httpp::detail::async_job job;
+        job.host = "127.0.0.1";
+        job.port = srv.port;
+        job.target = "/big";
+        job.sink = sink;
+        eng.submit(std::move(job), [](httpp::response) {});
+        ASSERT_TRUE(held_f.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    } // the engine is destroyed with the exchange held
+    std::thread other([&] {
+        kept(true);
+        kept(false);
+    });
+    other.join();
+    kept = nullptr;
+}
+
+UTEST(engine_handles, an_upgrade_handle_kept_past_the_engine_does_nothing) {
+    testutil::local_server up([](httpp::server& s) { s.route_ws("/echo", ws_echo()); });
+    std::shared_ptr<httpp::detail::upgrade_io> kept;
+    std::promise<void> opened;
+    auto opened_f = opened.get_future();
+    std::atomic<int> closes{0};
+    {
+        httpp::detail::async_http eng;
+        auto sink = std::make_shared<httpp::detail::body_sink>();
+        sink->on_head = [](const httpp::response&) { return httpp::detail::body_sink::verdict::stream; };
+        auto pipe = std::make_shared<httpp::detail::upgrade_sink>();
+        pipe->on_open = [&](std::shared_ptr<httpp::detail::upgrade_io> io) {
+            kept = std::move(io);
+            opened.set_value();
+        };
+        pipe->on_close = [&] { ++closes; };
+        httpp::detail::async_job job;
+        job.host = "127.0.0.1";
+        job.port = up.port;
+        job.target = "/echo";
+        job.keep_alive = false;
+        job.headers = {{"Connection", "Upgrade"}, {"Upgrade", "websocket"}, {"Sec-WebSocket-Version", "13"}, {"Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}};
+        job.sink = sink;
+        job.upgrade = pipe;
+        eng.submit(std::move(job), [](httpp::response) {});
+        ASSERT_TRUE(opened_f.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+    } // the engine is destroyed with the connection upgraded: the pipe is closed, once
+    ASSERT_EQ(1, closes.load());
+    std::thread other([&] {
+        kept->write("late");
+        kept->pause_reading(true);
+        kept->pause_reading(false);
+        kept->close_after_flush();
+        kept->close();
+    });
+    other.join();
+    kept.reset();
+    ASSERT_EQ(1, closes.load());
+}
