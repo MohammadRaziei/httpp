@@ -13,6 +13,10 @@ such changes are listed under **Changed**).
 
 ### Added
 
+- **`reverse_proxy::idle_timeout(seconds)`:** closes a WebSocket (or other upgraded connection) that has been silent in both directions for that long; default 0 = never.
+- **Loop detection in `reverse_proxy`:** every request is sent on with a `Via` line naming the mount; a request that comes back to it (or has more than 16 `Via` entries) is refused with 508.
+- **`httpp.ReverseProxy` (Python):** the reverse proxy through the Python API, `ReverseProxy("http://127.0.0.1:9000").timeout(30).mount(app, "/api")`; it runs entirely in C++.
+
 - **`httpp::reverse_proxy` (`httpp/reverse_proxy.hpp`; ADR-0141).** A mountable part that passes the requests under a base path to another HTTP server and streams its answers back, with back-pressure
   (Server-Sent Events and big downloads work): `httpp::reverse_proxy("http://127.0.0.1:9000").timeout(30).mount(server, "/api")`. Hop-by-hop headers are not passed on, `X-Forwarded-For/Proto/Host` are set,
   502 and 504 answer an upstream that cannot be reached or is too slow. Routes of the server win over it. A WebSocket (any `Upgrade` the upstream accepts with 101) goes through as a byte pipe with

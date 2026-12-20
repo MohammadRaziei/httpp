@@ -49,6 +49,18 @@ cdef extern from *:
 
 
 
+cdef extern from "httpp/reverse_proxy.hpp" namespace "httpp":
+    cdef cppclass cpp_reverse_proxy "httpp::reverse_proxy":
+        cpp_reverse_proxy(const string& upstream) except +
+        cpp_reverse_proxy& timeout(double seconds) except +
+        cpp_reverse_proxy& connect_timeout(double seconds) except +
+        cpp_reverse_proxy& idle_timeout(double seconds) except +
+        cpp_reverse_proxy& preserve_host(bint on)
+        cpp_reverse_proxy& verify(bint on)
+        cpp_reverse_proxy& ca_file(const string& pem) except +
+        void mount(cpp_server s, const string& base) except +
+
+
 cdef extern from "httpp/server.hpp" namespace "httpp":
     cdef cppclass cpp_directory "httpp::directory":
         cpp_directory(const string& root) except +

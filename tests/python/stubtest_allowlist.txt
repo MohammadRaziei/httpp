@@ -5,6 +5,6 @@ httpp\.httpp_python\..*\.__setstate_cython__
 httpp\.httpp_python\.__test__
 httpp\.httpp_utils_python\.__test__
 # A cdef class is a "disjoint base" at runtime; marking it in a stub needs typing_extensions >= 4.15, which a user may not have.
-httpp\.httpp_python\.(Response|Request|URL|FileLock|FileBrowser|Swagger|Directory|Download|DownloadResult|Client|CookieJar)
+httpp\.httpp_python\.(Response|Request|URL|FileLock|FileBrowser|Swagger|Directory|ReverseProxy|Download|DownloadResult|Client|CookieJar)
 # CookieJar() has an __init__ with no arguments; Cython's slot wrapper reports it as (*args, **kwargs).
 httpp\.httpp_python\.CookieJar\.__init__

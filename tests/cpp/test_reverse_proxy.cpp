@@ -1,13 +1,16 @@
 // httpp::reverse_proxy (ADR-0141) and the pieces it stands on: response::stream_async, server_request::target, server::forward.
 #include "utest/utest.h"
 #include "httpp/client.hpp"
+#include "httpp/path.hpp"
 #include "httpp/reverse_proxy.hpp"
 #include "httpp/server.hpp"
 #include "internal/async_http.hpp"
 #include "local_server.hpp"
+#include "test_certs.hpp"
 #include "ws_test_client.hpp"
 
 #include <atomic>
+#include <fstream>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -41,7 +44,7 @@ std::string header_of(const httpp::response& r, const std::string& name) {
 // What the upstream says it was asked, one line each: the proxy tests read it back.
 std::string describe(const httpp::server_request& req) {
     std::string out = req.method + " " + req.target + "\n";
-    for (const char* name : {"Host", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Custom", "Connection", "X-Secret", "Keep-Alive", "TE", "Upgrade"})
+    for (const char* name : {"Host", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Custom", "Connection", "X-Secret", "Keep-Alive", "TE", "Upgrade", "Via"})
         out += std::string(name) + ": " + req.header(name) + "\n";
     out += "body: " + req.body;
     return out;
@@ -659,3 +662,133 @@ UTEST(engine_handles, an_upgrade_handle_kept_past_the_engine_does_nothing) {
     kept.reset();
     ASSERT_EQ(1, closes.load());
 }
+
+// ---- a request that comes back to a proxy (ADR-0141) ----
+
+UTEST(reverse_proxy, a_request_that_has_been_through_the_proxy_already_is_refused_as_a_loop) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+
+    // The upstream sees the name of the proxy in a Via line...
+    auto first = c.get("/echo");
+    ASSERT_EQ(200, first.status);
+    const std::size_t at = first.body.find("Via: 1.1 httpp-");
+    ASSERT_TRUE(at != std::string::npos);
+    const std::size_t end = first.body.find('\n', at);
+    const std::string via = first.body.substr(at + 5, end - at - 5); // "1.1 httpp-..."
+
+    // ... and a request that arrives carrying that name has been here already: 508, and it never reaches the upstream.
+    ASSERT_EQ(508, c.get("/echo", {{"Via", via}}).status);
+    // A Via line of some other proxy passes, and is kept, with this one's added after it.
+    auto other = c.get("/echo", {{"Via", "1.1 some-other-proxy"}});
+    ASSERT_EQ(200, other.status);
+    ASSERT_TRUE(other.body.find("some-other-proxy") != std::string::npos);
+}
+
+UTEST(reverse_proxy, a_chain_of_too_many_proxies_is_refused_as_a_loop) {
+    testutil::local_server up(upstream_routes);
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).mount(s, "/"); });
+    httpp::client c(front.url());
+    std::string chain;
+    for (int i = 0; i < 20; ++i) chain += (i ? ", 1.1 hop" : "1.1 hop") + std::to_string(i);
+    ASSERT_EQ(508, c.get("/echo", {{"Via", chain}}).status);
+    ASSERT_EQ(200, c.get("/echo", {{"Via", "1.1 hop0, 1.1 hop1, 1.1 hop2"}}).status);
+}
+
+// ---- an idle WebSocket is closed when idle_timeout() says so ----
+
+UTEST(reverse_proxy, an_idle_websocket_is_closed_and_one_that_keeps_moving_is_not) {
+    testutil::local_server up([](httpp::server& s) { s.route_ws("/echo", ws_echo()); });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(up.url()).idle_timeout(0.5).mount(s, "/"); });
+
+    {
+        testutil::ws_client busy(front.port);
+        ASSERT_EQ(101, testutil::head_status(busy.handshake("/echo")));
+        for (int i = 0; i < 8; ++i) { // 1.2 s in all, more than twice the limit, but never silent for 0.5 s
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            busy.send_frame(op_text, "tick");
+            testutil::ws_frame_in f;
+            ASSERT_TRUE(busy.read_frame(f));
+            ASSERT_TRUE(f.op == op_text && f.payload == "tick");
+        }
+    }
+    testutil::ws_client idle(front.port);
+    ASSERT_EQ(101, testutil::head_status(idle.handshake("/echo")));
+    ASSERT_TRUE(idle.closed_by_peer(std::chrono::milliseconds(5000))); // nothing was said for 0.5 s: the proxy closed both sides
+}
+
+UTEST(reverse_proxy, idle_timeout_is_checked) {
+    httpp::reverse_proxy p("http://example.com");
+    ASSERT_TRUE(rejects([&] { p.idle_timeout(-1); }));
+    p.idle_timeout(0); // never: the default
+}
+
+#if HTTPP_WITH_TLS
+// ---- an https upstream, and wss ----
+
+namespace {
+
+// The test certificates as files (the API takes paths), written once per process into a folder that goes with the process.
+struct proxy_cert_files {
+    httpp::temp_path dir{"httpp_proxy_tls_"};
+    std::string cert, key;
+    proxy_cert_files() {
+        auto put = [&](const char* name, const char* text) {
+            const std::string p = (dir / name).str();
+            std::ofstream(p, std::ios::binary) << text;
+            return p;
+        };
+        cert = put("cert.pem", testcerts::good_cert);
+        key = put("key.pem", testcerts::good_key);
+    }
+};
+
+const proxy_cert_files& proxy_certs() {
+    static proxy_cert_files files;
+    return files;
+}
+
+std::string https_url(const testutil::local_server& s) { return "https://127.0.0.1:" + std::to_string(s.port); }
+
+} // namespace
+
+UTEST(reverse_proxy, an_https_upstream_is_reached_and_its_certificate_is_checked) {
+    testutil::local_server up([](httpp::server& s) {
+        upstream_routes(s);
+        s.tls(proxy_certs().cert, proxy_certs().key);
+    });
+    testutil::local_server trusting([&](httpp::server& s) { httpp::reverse_proxy(https_url(up)).verify(false).mount(s, "/"); });
+    testutil::local_server strict([&](httpp::server& s) { httpp::reverse_proxy(https_url(up)).mount(s, "/"); }); // a self-signed certificate is not trusted
+
+    httpp::client c1(trusting.url());
+    auto ok = c1.get("/echo?x=1");
+    ASSERT_EQ(200, ok.status);
+    ASSERT_TRUE(ok.body.find("GET /echo?x=1\n") == 0);
+    ASSERT_TRUE(ok.body.find("X-Forwarded-Proto: http\n") != std::string::npos); // what this server saw, not what the upstream speaks
+
+    httpp::client c2(strict.url());
+    ASSERT_EQ(502, c2.get("/echo").status);
+}
+
+UTEST(reverse_proxy, a_websocket_goes_through_to_a_wss_upstream) {
+    testutil::local_server up([](httpp::server& s) {
+        s.route_ws("/echo", ws_echo());
+        s.tls(proxy_certs().cert, proxy_certs().key);
+    });
+    testutil::local_server front([&](httpp::server& s) { httpp::reverse_proxy(https_url(up)).verify(false).mount(s, "/"); });
+    testutil::ws_client c(front.port);
+    ASSERT_EQ(101, testutil::head_status(c.handshake("/echo")));
+    c.send_frame(op_text, "over tls");
+    testutil::ws_frame_in f;
+    ASSERT_TRUE(c.read_frame(f));
+    ASSERT_TRUE(f.op == op_text && f.payload == "over tls");
+
+    // and a big message, which spans many TLS records both ways
+    std::string payload(1u << 20, 0);
+    for (std::size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<char>(i * 17 + 3);
+    c.send_frame(op_binary, payload);
+    ASSERT_TRUE(c.read_frame(f, std::chrono::milliseconds(20000)));
+    ASSERT_TRUE(f.op == op_binary && f.payload == payload);
+}
+#endif // HTTPP_WITH_TLS

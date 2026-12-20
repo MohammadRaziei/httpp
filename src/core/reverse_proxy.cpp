@@ -7,6 +7,9 @@
 #include <atomic>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <random>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -327,11 +330,35 @@ struct settings {
     std::string scheme, host;
     int port = 80;
     std::string base_path;
-    double timeout = 30, connect_timeout = 0;
+    double timeout = 30, connect_timeout = 0, idle_timeout = 0;
     bool preserve_host = false, verify = true;
+    std::string via_token; // names this mount in the Via header of every request it sends on
     std::string ca_file;
     std::string prefix; // the mount point, no trailing '/'
 };
+
+// A name for one mount, unique in this process and, with a random part, between processes: the Via header carries it, so a request that
+// comes back to this mount can be told (a proxy that points at itself, or a ring of them).
+std::string make_via_token() {
+    static const std::uint64_t seed = (static_cast<std::uint64_t>(std::random_device{}()) << 32) ^ std::random_device{}();
+    static std::atomic<std::uint64_t> counter{0};
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "httpp-%016llx-%llx", static_cast<unsigned long long>(seed), static_cast<unsigned long long>(++counter));
+    return buf;
+}
+
+constexpr std::size_t max_via_entries = 16; // a longer chain of proxies is taken for a loop too
+
+// True when this request has been through this mount already, or through more proxies than any sane chain.
+bool is_loop(const settings& cfg, const server_request& req) {
+    std::size_t entries = 0;
+    for (const auto& [name, value] : req.headers) {
+        if (!ieq(name, "Via")) continue;
+        if (value.find(cfg.via_token) != std::string::npos) return true;
+        entries += 1 + static_cast<std::size_t>(std::count(value.begin(), value.end(), ','));
+    }
+    return entries > max_via_entries;
+}
 
 bool has_dot_segment(const std::string& path) {
     std::size_t at = 0;
@@ -388,7 +415,9 @@ bool build_job(const settings& cfg, const server_request& req, detail::async_job
         job.headers.emplace_back("Connection", "Upgrade");
         job.headers.emplace_back("Upgrade", upgrade_value);
         job.keep_alive = false; // this connection will not serve another request
+        job.upgrade_idle_sec = cfg.idle_timeout;
     }
+    job.headers.emplace_back("Via", "1.1 " + cfg.via_token); // one more line next to the Via lines the client sent
     job.headers.emplace_back("X-Forwarded-Proto", req.scheme());
     if (const std::string host = req.header("Host"); !host.empty()) job.headers.emplace_back("X-Forwarded-Host", host);
     return true;
@@ -416,6 +445,7 @@ bool build_head(const response& head, const std::shared_ptr<channel>& ch, respon
 }
 
 void handle(const std::shared_ptr<const settings>& cfg, const server_request& req, responder rsp) {
+    if (is_loop(*cfg, req)) return send_error(rsp, 508, "Loop Detected");
     detail::async_job job;
     bool wants_upgrade = false;
     if (!build_job(*cfg, req, job, wants_upgrade)) return send_error(rsp, 400, "Bad Request");
@@ -499,6 +529,12 @@ reverse_proxy& reverse_proxy::connect_timeout(double seconds) {
     return *this;
 }
 
+reverse_proxy& reverse_proxy::idle_timeout(double seconds) {
+    if (!(seconds >= 0) || seconds > detail::longest_wait_seconds) throw std::invalid_argument("reverse_proxy::idle_timeout: seconds must be 0 or more");
+    idle_timeout_ = seconds;
+    return *this;
+}
+
 reverse_proxy& reverse_proxy::preserve_host(bool on) { preserve_host_ = on; return *this; }
 reverse_proxy& reverse_proxy::verify(bool on) { verify_ = on; return *this; }
 reverse_proxy& reverse_proxy::ca_file(path pem) { ca_file_ = pem.str(); return *this; }
@@ -512,6 +548,8 @@ server reverse_proxy::mount(server s, const std::string& base) const {
     cfg->base_path = base_path_;
     cfg->timeout = timeout_;
     cfg->connect_timeout = connect_timeout_;
+    cfg->idle_timeout = idle_timeout_;
+    cfg->via_token = make_via_token();
     cfg->preserve_host = preserve_host_;
     cfg->verify = verify_;
     cfg->ca_file = ca_file_;

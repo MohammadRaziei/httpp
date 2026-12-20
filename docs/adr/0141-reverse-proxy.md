@@ -51,7 +51,8 @@ there: a server with a router, an async client engine with a connection pool. Tw
 
 - `response` gains two fields and `server_request` one; Python's parity is not extended (no binding of `stream_async`, `target` or the proxy yet).
 - Request bodies are not streamed: the server holds a whole request in memory (up to `max_body`), so a very large upload is held and copied once.
-- An open WebSocket has no idle limit on either side (the proxy's `timeout()` is for the handshake): a half-dead peer is found only by TCP or by the application's own pings.
+- An open WebSocket has no idle limit unless `idle_timeout()` sets one (default 0 = none; the proxy's `timeout()` is for the handshake). With it, the proxy engine's `duplex` keeps one timer for the whole span and a last-activity time that every read and write updates, closes the pipe when nothing moved in either direction for that long, and the usual end of a pipe follows (the other side is closed after its queue is flushed).
+- A request that comes back to a proxy is refused with 508: every request is sent on with a `Via` line naming the mount (a random per-process part and a counter), and one that arrives with that name, or with more than 16 `Via` entries, is a loop. Two proxies that point at each other, or one at itself, are stopped at the second pass instead of growing a header until the server refuses it (that is how the loop first showed up, as a 431 in a test).
 - A client that disconnects while the upstream is silent is noticed when the next piece arrives or the upstream's `timeout()` passes; the server does not read a connection while it writes an answer.
 - `timeout()` is per step (connect, write, each read), not for the whole request, so a stream may last as long as the upstream keeps sending. The answer to a request that has not started within
   `server::async_timeout()` (60 s) is a 504 whatever `timeout()` says.

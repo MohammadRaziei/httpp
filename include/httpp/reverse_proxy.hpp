@@ -23,7 +23,9 @@
 //  - an Upgrade request (WebSocket) that the upstream accepts with 101 becomes a byte pipe between the two connections, in both directions,
 //    with back-pressure. The proxy does not read frames, so extensions and sub-protocols pass untouched and any protocol that upgrades works.
 //    An upstream that answers the Upgrade request with anything but 101 is answered like any other request. The upstream's per-step timeout
-//    covers the handshake only; an open pipe has no idle limit (ping from one end if you need one).
+//    covers the handshake only; an open pipe has no idle limit unless idle_timeout() sets one (or ping from one end);
+//  - a request that has been through this proxy already (a proxy that points at itself, or two that point at each other) gets 508: every
+//    request goes on with a "Via" header naming this proxy, and one that arrives with that name, or with more than 16 "Via" entries, is refused.
 //
 // What it does not do (yet): streaming of the REQUEST body (the server holds a whole request in memory, see server::max_body), load balancing,
 // health checks, caching.
@@ -59,6 +61,9 @@ public:
     HTTPP_MEMBER reverse_proxy& timeout(double seconds);
     // Seconds allowed to resolve and connect (and, for https, to handshake); 0 = use timeout(). Default 0.
     HTTPP_MEMBER reverse_proxy& connect_timeout(double seconds);
+    // Seconds an open WebSocket (or other upgraded connection) may stay silent, in both directions, before the proxy closes it; 0 = never.
+    // Default 0 (the connection lives as long as its peers keep it).
+    HTTPP_MEMBER reverse_proxy& idle_timeout(double seconds);
     // true: the upstream gets the Host header of the client's request instead of its own. Default false.
     HTTPP_MEMBER reverse_proxy& preserve_host(bool on);
     // https upstream: check its certificate and name. Default true.
@@ -75,6 +80,7 @@ private:
     std::string base_path_; // no trailing '/'; "" = the root
     double timeout_ = 30;
     double connect_timeout_ = 0;
+    double idle_timeout_ = 0;
     bool preserve_host_ = false;
     bool verify_ = true;
     std::string ca_file_;

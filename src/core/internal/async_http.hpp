@@ -142,6 +142,9 @@ struct async_job {
     // The request asks to switch protocols (Upgrade): when the answer is 101, `sink->on_head` is called as for any answer and then the exchange
     // ends (the done callback gets the 101 head) and the connection goes to this sink. Any other answer is an ordinary one. Needs `sink`.
     std::shared_ptr<upgrade_sink> upgrade;
+    // With `upgrade`: seconds an upgraded connection may be silent, in both directions (nothing read, nothing written), before the engine closes it
+    // (the sink's on_close runs); 0 = never. The per-step `timeout_sec` covers the handshake only.
+    double upgrade_idle_sec = 0;
 };
 
 class async_http {

@@ -875,7 +875,7 @@ struct async_http::impl {
 
         // The 101 came: the connection leaves HTTP. The pipe owns it from here; the exchange reports the 101 head and is over.
         void begin_pipe() {
-            auto pipe = std::make_shared<duplex>(owner, conn, std::move(job.upgrade), std::move(leftover));
+            auto pipe = std::make_shared<duplex>(owner, conn, std::move(job.upgrade), std::move(leftover), job.upgrade_idle_sec);
             leftover.clear();
             conn->drop_pending();
             ++conn->armed; // no per-step deadline runs on a pipe
@@ -911,13 +911,34 @@ struct async_http::impl {
         std::size_t wire_plain = 0;
         bool writing = false, reading = false, paused = false, flushing = false, shut = false, dead = false;
         asio::steady_timer linger_timer;
+        // The idle limit: one timer, armed for the whole span; when it fires it looks at the last activity and re-arms for what is left, so
+        // an active connection costs one clock read per read or write and no timer work.
+        asio::steady_timer idle_timer;
+        std::chrono::steady_clock::duration idle_span{0};
+        std::chrono::steady_clock::time_point last_activity;
 
-        duplex(impl& o, std::shared_ptr<connection> c, std::shared_ptr<upgrade_sink> s, std::string head_rest)
-            : owner(o), loop(o.loop), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger_timer(o.io) {}
+        duplex(impl& o, std::shared_ptr<connection> c, std::shared_ptr<upgrade_sink> s, std::string head_rest, double idle_sec)
+            : owner(o), loop(o.loop), conn(std::move(c)), sink(std::move(s)), first(std::move(head_rest)), linger_timer(o.io), idle_timer(o.io),
+              idle_span(idle_sec > 0 ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(idle_sec))
+                                     : std::chrono::steady_clock::duration{0}),
+              last_activity(std::chrono::steady_clock::now()) {}
+
+        void touch() { last_activity = std::chrono::steady_clock::now(); }
+
+        void arm_idle(std::chrono::steady_clock::duration wait) {
+            idle_timer.expires_after(wait);
+            idle_timer.async_wait([self = shared_from_this()](std::error_code ec) {
+                if (ec || self->dead) return;
+                const auto quiet = std::chrono::steady_clock::now() - self->last_activity;
+                if (quiet >= self->idle_span) return self->kill(); // nothing moved for the whole span
+                self->arm_idle(self->idle_span - quiet);
+            });
+        }
         ~duplex() { HTTPP_LOOP_CHECK_DESTROY(loop, "upgraded connection"); }
 
         void start(std::shared_ptr<upgrade_io> handle) {
             owner.pipes.insert(shared_from_this());
+            if (idle_span.count() > 0) arm_idle(idle_span);
             if (sink->on_open) sink->on_open(std::move(handle));
             if (dead) return;
             if (!first.empty()) {
@@ -978,6 +999,7 @@ struct async_http::impl {
                 self->writing = false;
                 if (self->dead) return;
                 if (ec) return self->kill();
+                self->touch();
                 const std::size_t plain = self->wire_plain;
                 self->wire_plain = 0;
                 if (plain && self->sink->on_written) self->sink->on_written(plain);
@@ -998,6 +1020,7 @@ struct async_http::impl {
         }
 
         void on_wire(std::size_t n) {
+            touch();
             if (flushing) return read_more(); // closing: whatever the peer still sends is thrown away
             if (!conn->tls) {
                 deliver(conn->rbuf.data(), n);
@@ -1036,6 +1059,7 @@ struct async_http::impl {
             dead = true;
             auto keep = shared_from_this();
             linger_timer.cancel();
+            idle_timer.cancel();
             conn->close();
             owner.pipes.erase(keep);
             if (sink->on_close) sink->on_close();
