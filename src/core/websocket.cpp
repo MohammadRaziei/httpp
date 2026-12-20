@@ -119,6 +119,10 @@ std::string ws_frame(unsigned opcode, std::string_view payload) {
 // ---------------------------------------------------------------- the handle side
 
 void ws_shared::run(std::function<void(ws_session&, tunnel_io&)> fn) {
+    // post_ and loop_thread_ are written on the loop thread in ws_session::on_open, before the release store of open_. Read them only after the
+    // acquire load that pairs with it: a handle used from another thread while the session is still being opened would race on them otherwise.
+    // Once the session is closed there is nothing left to ask of it.
+    if (!open_.load(std::memory_order_acquire)) return;
     if (std::this_thread::get_id() == loop_thread_) {
         auto s = session_.lock();
         if (s && s->io_) fn(*s, *s->io_);

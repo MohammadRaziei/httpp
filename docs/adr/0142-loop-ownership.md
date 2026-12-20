@@ -18,6 +18,15 @@ The invariant, stated once: **an object bound to a loop belongs to the loop.** I
 - **Engines.** Each declares its `loop_handle` and a `loop_closer` right after the `io_context` and before the tables that hold bound objects, so the handle is open for as long as any of them can be destroyed and is closed before the `io_context` dies. The thread that runs the loop brackets it with a `loop_thread_scope`. Each bound object keeps its own copy of the handle for the check (it must not reach through the engine, which may be gone). The server's `poster` and thread-local engine pointer are gone; the client's own handle is replaced by the shared one.
 - **Sites moved to `loop_ref`:** the server's answer function, the tunnel's `post`, the callback of a `stream_async` producer and the pool job of an ordinary streamed body (which held the connection strongly: a real, so far unnoticed, defect), the client's `hold` resume and the `upgrade_io` handle.
 
+## What the rule covers (audit)
+
+The rule is about what is **handed out**: a callback, a function or a handle that another thread keeps and calls, and that may outlive the engine (it is stored in a producer, a channel, a user's `websocket` handle). Those are the sites listed above, and they are the whole of it:
+
+- The server's `answer_fn`, `tunnel_post_fn`, the `stream_async` piece callback and the pool job of a streamed body; the client's `hold` resume and `upgrade_io`.
+- `ws_shared` (what a user's `websocket` handle holds) already followed the rule: it holds the session weakly and reaches the loop through the tunnel's post function, which is a `loop_ref` to the connection. One fix came out of the audit: it read `post_` and `loop_thread_` from other threads without an ordering against the loop thread that writes them in `on_open`; `ws_shared::run` now returns unless `open_` (the release store that follows those writes) is seen first.
+
+It does not cover a **method on the engine object** that any thread may call (`async_http::submit`, `post_after`, `async_server::stop`, `drain`). Those post a closure that captures `this` or the engine by reference, and that is ordinary C++ lifetime: the engine must outlive the calls made on it, as any object must, so there is nothing a `loop_ref` could add (it could not be obtained from an engine that is being destroyed either). The closures that do run, run on the loop thread while the engine exists (its destructor lets the loop drain what was posted before it joins the thread); those still queued when the loop ends are destroyed with the `io_context`.
+
 ## Rejected alternatives
 
 - **Delete later** (hand the last reference to the loop to drop): fixes the wrong thread, not the dead loop (there is nothing to post to), and still lengthens the life of a connection past the end of its server.
