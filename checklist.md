@@ -22,6 +22,9 @@
 - [x] Read-only file browser: C++ `httpp::file_browser(root)...mount(server, base)` ([ADR-0032](docs/adr/0032-file-browser.md)), Python `httpp.FileBrowser`, `httpp browse` ([ADR-0032](docs/adr/0032-file-browser.md))
 - [x] Engine cost work: [ADR-0033](docs/adr/0033-engine-per-request-cost.md) (with the 2026-11-05 addendum), [0035](docs/adr/0035-hook-path-needs-no-server-pointer.md), [0036](docs/adr/0036-connection-read-buffer-not-zero-filled.md). Against Drogon on 4 I/O threads the two are now roughly equal (medians 652k against 618k req/s, ranges overlap; see `HANDOFF.md` section 5)
 - [x] Tests (2026-11-05): 407 C++ tests, clean under ASan and TSan; Python 665 passed / 4 skipped (3.14 GIL), 664 / 5 (3.14t), 665 / 4 (3.13)
+- [x] Reverse proxy ([ADR-0141](docs/adr/0141-reverse-proxy.md)): C++ `httpp::reverse_proxy` and Python `httpp.ReverseProxy`; streamed answers with back-pressure, WebSocket as a byte pipe (TLS both ways), `idle_timeout`, 502/504/508, `X-Forwarded-*`, hop-by-hop headers; CI green 2026-12-20
+- [x] Loop ownership ([ADR-0142](docs/adr/0142-loop-ownership.md)): `loop_handle` / `loop_ref`, no strong reference to a loop-bound object on another thread, a destruction check in debug and test builds; found and fixed four lifetime defects (the `stream_async` callback, the pool job of a streamed body, `hold` resume, the upgrade handle) and a data race in `ws_shared`
+- [ ] Reverse proxy: a streamed request body (server delivers a body as a stream, client engine sends an asynchronous one; designs and hard cases in `HANDOFF.md` section 5)
 - [ ] CI green on Linux, macOS and Windows for the current tree (owner; earlier runs were green, nothing newer is confirmed)
 
 ---

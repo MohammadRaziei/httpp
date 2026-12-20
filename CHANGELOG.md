@@ -7,6 +7,8 @@ such changes are listed under **Changed**).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
 ### Fixed
 
 - **Lifetime of connections across threads (ADR-0142).** A callback given to another thread (a streamed body's producer, an ordinary streamed body's pool job, the `resume` of a held client read, the handle of an upgraded connection) held its connection strongly, so the connection could be destroyed on that thread after its server or engine was gone. Such code now gets a `loop_ref` (a weak pointer and the loop's handle, nothing stronger), and loop-bound objects check, in debug and test builds, that they are destroyed on the loop's thread or before its `io_context`.
