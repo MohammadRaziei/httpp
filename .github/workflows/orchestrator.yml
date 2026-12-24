@@ -39,7 +39,7 @@ jobs:
           sed -i -e "s/RELEASE_NAME/${release_name}/g" -e "s/VERSION_STRING/${version_string}/g" .github/workflows/release_template.md
 
       - name: Initialize release body
-        uses: softprops/action-gh-release@v3.0.5
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ steps.init.outputs.release_name }}
           name: ${{ steps.init.outputs.release_name }}
@@ -101,7 +101,7 @@ jobs:
         run: ls -lh dist
 
       - name: create release body
-        uses: softprops/action-gh-release@v3.0.5
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ needs.init.outputs.release_name }}
           name: ${{ needs.init.outputs.release_name }}
